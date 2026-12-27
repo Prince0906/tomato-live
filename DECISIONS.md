@@ -12,3 +12,7 @@ CLAUDE.md holds the decisions made before coding. This file holds the ones made 
 | The server listens before the database is ready | `/health` can then say what is wrong, instead of the deploy just failing |
 | If `JWT_SECRET` is missing, a random one is used until restart | A known default in a public repo would let anyone forge tokens |
 | No sign-up for admins. One admin comes from `ADMIN_EMAIL` and `ADMIN_PASSWORD` | Otherwise anyone could become an admin |
+| Accept does not lock the rider row | Accept does not change `load`, because the offer already reserved the slot. The order lock is enough |
+| "Next rider not yet tried" is a sort by how many times this order already asked each rider | Rounds happen by themselves, with no round counter to keep correct |
+| Waiting orders retry every 2 seconds, then every 30 seconds once they are 5 minutes old | Old orders with no riders nearby must not crowd out new ones |
+| `GET /api/riders/:id` and `GET /api/riders/nearby` were added | They make load, offline detection and nearest-rider search visible |

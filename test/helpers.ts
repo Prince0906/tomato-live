@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { config } from '../src/config.js';
 import { migrate, pool } from '../src/db.js';
+import { queue } from '../src/dispatch/queue.js';
 import { sign } from '../src/payments/signature.js';
 import { redis } from '../src/redis.js';
 
@@ -22,6 +23,7 @@ export async function start(): Promise<void> {
 }
 export async function stop(): Promise<void> {
   await app.close();
+  await queue.close();
   await pool.end();
   await redis.quit();
 }

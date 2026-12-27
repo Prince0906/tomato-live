@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 import type { Actor, Role } from '../auth/tokens.js';
 import { transaction } from '../db.js';
+import { queueDispatch } from '../dispatch/queue.js';
 import { conflict, forbidden } from '../http/errors.js';
 import { findOrder, isParty, type OrderRow, type OrderStatus } from './model.js';
 
@@ -56,7 +57,7 @@ async function freeRiderSlot(tx: PoolClient, order: OrderRow): Promise<void> {
 }
 
 export async function changeStatus(orderId: string, actor: Actor, target: OrderStatus) {
-  return transaction(async (tx) => {
+  const result = await transaction(async (tx) => {
     // The row lock makes changes to one order happen one at a time.
     const order = await findOrder(tx, orderId, true);
     if (!isParty(order, actor)) throw forbidden('This order is not yours');
@@ -75,4 +76,7 @@ export async function changeStatus(orderId: string, actor: Actor, target: OrderS
     );
     return { order: await findOrder(tx, orderId), changed: true };
   });
+  // After the commit. Queued earlier, a fast worker could look before READY is visible.
+  if (result.changed && target === 'READY') queueDispatch(orderId);
+  return result;
 }

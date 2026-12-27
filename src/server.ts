@@ -2,6 +2,7 @@ import { buildApp } from './app.js';
 import { seedAdmin } from './auth/routes.js';
 import { config } from './config.js';
 import { migrate, pool } from './db.js';
+import { startDispatch } from './dispatch/worker.js';
 import { redis } from './redis.js';
 
 /** The database may start after us, so retry instead of crashing. */
@@ -22,12 +23,13 @@ await app.listen({ port: config.port, host: '::' });
 console.log(`listening on ${config.port}`);
 await migrateWithRetry();
 await seedAdmin();
-console.log('database ready');
+const stopDispatch = startDispatch();
+console.log('database ready, dispatch started');
 
 async function shutdown(): Promise<void> {
   // Open SSE streams would keep the server alive, so do not wait forever.
   setTimeout(() => process.exit(0), 5000).unref();
-  await app.close();
+  await Promise.allSettled([app.close(), stopDispatch()]);
   await Promise.allSettled([pool.end(), redis.quit()]);
   process.exit(0);
 }

@@ -1,20 +1,9 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import type { FastifyInstance } from 'fastify';
-import { buildApp } from '../src/app.js';
-import { migrate, pool } from '../src/db.js';
-import { redis } from '../src/redis.js';
+import { app, start, stop } from './helpers.js';
 
-let app: FastifyInstance;
-before(async () => {
-  await migrate();
-  app = await buildApp();
-});
-after(async () => {
-  await app.close();
-  await pool.end();
-  await redis.quit();
-});
+before(start);
+after(stop);
 
 test('health reports a working database and redis', async () => {
   const response = await app.inject('/health');

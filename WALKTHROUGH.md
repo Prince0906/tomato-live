@@ -66,3 +66,50 @@ be counted twice.
   nothing. The timestamp is signed, so an attacker cannot change it.
 - *How do you stop illegal moves?* `checkTransition` in `src/orders/status.ts` has a small table
   of from, to and who. The order row is locked first, so two changes cannot pass the check together.
+
+## 3. Rider locations and dispatch
+
+**What and why.** Riders send their position every 5 seconds. When an order is READY, a
+background worker offers it to the nearest online rider with a free slot. If they do not accept
+in 30 seconds, the next rider gets it.
+
+**One request traced: a restaurant marks an order READY.**
+
+1. `changeStatus` in `src/orders/status.ts` commits READY, then calls `queueDispatch`. The HTTP
+   request ends here.
+2. The worker in `src/dispatch/worker.ts` takes the job and calls `dispatchOrder` in `assign.ts`.
+3. `findOnlineRiders` asks Redis for riders within 5 km, nearest first, and drops anyone whose
+   last ping is over 60 seconds old.
+4. A transaction locks the order and checks again that it still needs a rider. `lockBestRider`
+   then locks one rider with a free slot. We add 1 to their load and insert a PENDING offer.
+5. `queueExpiry` adds a job that runs 30 seconds later.
+6. The rider calls accept. `acceptOffer` in `offers.ts` locks the order, checks the offer is
+   theirs, PENDING and not past its deadline, and sets the order's rider.
+
+**Design choice: locks.** We lock rows in PostgreSQL. The alternative was a lock in Redis. We
+rejected it because a Redis lock can time out while its owner is still working, and then two
+workers both think they own the order. A row lock lasts exactly as long as the transaction.
+
+**Design choice: load.** An offer takes the rider's slot at once, not on accept. The alternative
+was to count on accept. Then a rider with one free slot could hold five offers and accept them all.
+
+**What would break without it.**
+
+- Without the order lock, two workers could offer one order to two riders.
+- Without `FOR UPDATE` on the rider, two orders could take the same last slot.
+- Without `SKIP LOCKED`, workers would queue up behind one popular rider. The cost: a nearer
+  rider who is locked for a few milliseconds can be passed over.
+- Without the sweeper, an order would be stuck if its job was lost in a crash.
+
+**The safety net.** Even if this code had a bug, the database would refuse the bad write:
+`rider_load_within_capacity`, `one_pending_offer_per_order` and `one_accepted_offer_per_order`
+in `migrations/001_init.sql`.
+
+**Likely questions**
+
+- *Can two transactions deadlock?* We always lock the order first and the rider second, so nobody
+  can hold a rider while waiting for an order that someone else holds.
+- *What if no rider is free?* The order stays READY. The sweeper tries again every 2 seconds, and
+  every 30 seconds once the order is over 5 minutes old.
+- *What if Redis loses all its data?* Orders, offers and loads are in PostgreSQL. Positions return
+  with the next pings, and the sweeper queues the waiting orders again. A test does exactly this.

@@ -1,6 +1,6 @@
 // Proves the mandatory requirements against a running server: npm run check:live
 import { randomUUID } from 'node:crypto';
-import { type Actors, BASE, call, nowSeconds, pay, placeOrder, setStatus } from './client.js';
+import { type Actor, type Actors, BASE, call, nowSeconds, pay, placeOrder, setStatus, sleep } from './client.js';
 
 const NEAR = { lat: 12.9716 + Math.random() / 10, lng: 77.5946 + Math.random() / 10 };
 let failures = 0;
@@ -54,8 +54,65 @@ async function checkPayments(): Promise<void> {
   check('order is now', await status(), 'ACCEPTED');
 }
 
+const ping = (rider: Actor, point: object) => call('POST', `/api/riders/${rider.id}/location`, rider.token, point);
+const accept = (rider: Actor, offerId: string) => call('POST', `/api/riders/${rider.id}/offers/${offerId}/accept`, rider.token);
+
+/** Polls until this rider has an offer for the order. Returns its id, or null after the wait. */
+async function waitForOffer(rider: Actor, orderId: string, seconds: number): Promise<string | null> {
+  const deadline = Date.now() + seconds * 1000;
+  while (Date.now() < deadline) {
+    const { offers } = (await call('GET', `/api/riders/${rider.id}/offers`, rider.token)).body;
+    const match = offers.find((offer: { order_id: string }) => offer.order_id === orderId);
+    if (match) return match.offer_id;
+    await sleep(300);
+  }
+  return null;
+}
+
+async function readyOrder(a: Actors) {
+  const order = (await placeOrder(a.customers[0]!, a.restaurants[0]!)).body;
+  await pay(order);
+  await setStatus(order.id, a.restaurants[0]!, 'READY');
+  return order;
+}
+
+async function checkLocationsAndDispatch(): Promise<void> {
+  console.log('\nM3 locations, M4 dispatch (about 65 seconds)');
+  const a = await makeActors({ riders: 2, rider_capacity: 1 });
+  const [near, far] = [a.riders[0]!, a.riders[1]!];
+  const farPoint = { lat: NEAR.lat + 0.027, lng: NEAR.lng }; // about 3 km away
+  await Promise.all([ping(near, { lat: NEAR.lat + 0.002, lng: NEAR.lng }), ping(far, farPoint)]);
+  const nearby = await call('GET', `/api/riders/nearby?lat=${NEAR.lat}&lng=${NEAR.lng}`, a.restaurants[0]!.token);
+  check('nearest-rider query is in distance order', nearby.body.riders.slice(0, 2).map((r: Actor) => r.id), [near.id, far.id]);
+
+  const order = await readyOrder(a);
+  const started = Date.now();
+  const first = await waitForOffer(near, order.id, 5);
+  check('nearest rider is offered the order', first !== null, true);
+  console.log(`      offer arrived ${Date.now() - started} ms after READY`);
+  check('the far rider has no offer', await waitForOffer(far, order.id, 1), null);
+  await ping(far, farPoint); // stay online while the first rider ignores the offer
+  const second = await waitForOffer(far, order.id, 40);
+  check('after 30 seconds it moves to the next rider', second !== null, true);
+  const late = await accept(near, first!);
+  check('late accept', [late.status, late.body.error?.code], [409, 'OFFER_EXPIRED']);
+  const both = await Promise.all(Array.from({ length: 10 }, (_, i) => accept(i % 2 ? near : far, i % 2 ? first! : second!)));
+  check('10 parallel accepts', both.map((r) => r.status), [200, 409, 200, 409, 200, 409, 200, 409, 200, 409]);
+  const rider = await call('GET', `/api/riders/${far.id}`, far.token);
+  check('rider load counts it once', [rider.body.load, rider.body.capacity], [1, 1]);
+  await setStatus(order.id, far, 'PICKED_UP');
+  check('delivered', (await setStatus(order.id, far, 'DELIVERED')).body.status, 'DELIVERED');
+
+  // The near rider has not pinged since the start.
+  await sleep(Math.max(0, started + 62_000 - Date.now()));
+  check('rider silent for 60 seconds is offline', (await call('GET', `/api/riders/${near.id}`, near.token)).body.online, false);
+  await ping(near, NEAR);
+  check('one ping brings them back', (await call('GET', `/api/riders/${near.id}`, near.token)).body.online, true);
+}
+
 console.log(`Checking ${BASE} at ${new Date().toISOString()}`);
 await checkAuthAndOrders();
 await checkPayments();
+await checkLocationsAndDispatch();
 console.log(failures === 0 ? '\nALL PASSED' : `\n${failures} FAILED`);
 process.exit(failures === 0 ? 0 : 1);

@@ -6,6 +6,7 @@ import { registerErrorHandling } from './http/errors.js';
 import { registerHealth } from './http/health.js';
 import { registerOrderRoutes } from './orders/routes.js';
 import { registerPaymentRoutes } from './payments/webhook.js';
+import { registerRiderRoutes } from './riders/routes.js';
 
 /** Builds the HTTP API without listening, so tests can use it too. */
 export async function buildApp(): Promise<FastifyInstance> {
@@ -31,6 +32,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   registerAuthRoutes(app);
   registerOrderRoutes(app);
   await registerPaymentRoutes(app);
+  registerRiderRoutes(app);
   registerEvalRoutes(app);
   return app;
 }
