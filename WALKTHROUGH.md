@@ -209,6 +209,8 @@ password guessing.
 
 **One request traced.** `limitRate` in `src/http/rate-limit.ts` adds 1 to a Redis key made of the
 limit's name, the user id and the current minute. Over the limit, it replies 429 with `Retry-After`.
+`countCall` waits for Redis for at most 1 second. If Redis fails or stays silent, we log a warning and let
+the request through.
 
 **Design choice.** One counter per minute. The alternative was a sliding window that remembers every
 request. We rejected it because it stores much more. The cost: around the change of a minute, a user
@@ -221,6 +223,10 @@ can briefly send up to twice the limit.
 - *Why count by user and not by IP?* A whole office can share one IP address.
 - *Why are pings not limited?* They are the normal load, and each one is a single cheap Redis trip.
 - *Why Redis and not memory?* With several servers, each would keep its own count.
+- *Why let requests through when Redis is down?* A customer who cannot order is worse than a missing limit.
+  The risk is that password guessing and support questions are not limited until Redis is back.
+- *What if Redis answers after the 1 second?* The request has already gone on. `Promise.race` also handles
+  a late error, so it cannot crash the process. A test checks this.
 
 ## 7. The simulator and the integrity check
 
@@ -298,9 +304,10 @@ Short answers to say out loud. The numbers behind them are in [ARCHITECTURE.md](
    while its owner is still working, and then two workers think they own the order. If my code were still
    wrong, the unique indexes and the load check would refuse the write.
 4. **What happens if Redis goes down?**
-   Nothing important is lost, because orders, offers and payments are in PostgreSQL. But creating orders waits
-   too, because the rate limiter asks Redis first, and that is a weakness. I would let orders through when the
-   limiter gets no answer within a short time.
+   Nothing important is lost, because orders, offers and payments are in PostgreSQL, and customers can still
+   order after a wait of 1 second, without rate limits. Dispatch and pings stop until Redis returns, and then the
+   sweeper queues the waiting orders. The weak spot is that reading an order that has a rider also waits,
+   because it needs the rider's position.
 5. **What if the server crashes in the middle of a dispatch?**
    The transaction rolls back, so there is never half an assignment. BullMQ sees that the job has stopped and
    runs it again, which took 30 seconds when I tested it. If the offer was already saved, the sweeper expires it on time.

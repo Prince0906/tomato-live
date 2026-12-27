@@ -32,4 +32,5 @@ CLAUDE.md holds the decisions made before coding. This file holds the ones made 
 | An order is never taken back after PICKED_UP | The rider has the food, so a second rider would have nothing to collect |
 | The old rider's offer becomes CANCELLED. Accepting it again returns 409 `OFFER_CLOSED`, and picking up returns 403 | The order is no longer theirs, even if they come back a second later |
 | If Redis has no last-seen time for a rider, the count starts now | After a Redis restart every rider would look gone, and all their orders would be taken back at once |
+| If Redis fails or is silent for 1 second, the rate limiter lets the request through and logs a warning | Taking orders matters more than limiting them. The cost: there are no limits while Redis is down |
 | The `LLM_PROVIDER` setting was removed. AI support uses OpenAI | Nothing read the setting, so it promised a choice that did not exist |

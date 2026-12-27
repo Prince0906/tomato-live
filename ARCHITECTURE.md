@@ -122,7 +122,7 @@ We tested the rows marked * on a laptop. The rest comes from reading the code an
 | Failure | What happens |
 |---|---|
 | The process is killed during a dispatch job * | The transaction rolls back. BullMQ gives the job to a worker again after about 30 seconds (30.6 measured). Until then the sweeper cannot help, because its job has the same id and is dropped |
-| Redis is down * | Status changes, payments and offer polls still work. Creating orders, login, support and pings get no answer until it returns, because the rate limiter and pings wait for Redis. No new offers are made |
+| Redis is down * | Status changes, payments and offer polls still work. Creating orders, login and support work after a wait of 1 second, without rate limits. Pings get no answer until it returns, and neither does reading an order that has a rider, or asking support about it, because both need the rider's position. No new offers are made |
 | Redis loses its data | Orders and offers are safe in PostgreSQL. Positions return with the next pings, and the sweeper queues waiting orders again |
 | PostgreSQL is down * | Only pings work. Everything else waits, and dispatch starts again by itself when it returns |
 | OpenAI is slow, down or wrong (* tested with a refused key) | After 8 seconds, on an error, or if the answer fails the check, a template built from the same facts is sent |
