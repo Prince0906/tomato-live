@@ -1,0 +1,12 @@
+# Local Postgres and Redis only. The API itself runs with npm.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: tomato
+      POSTGRES_PASSWORD: tomato
+      POSTGRES_DB: tomato
+    ports: ["55432:5432"]
+  redis:
+    image: redis:7-alpine
+    ports: ["56379:6379"]
