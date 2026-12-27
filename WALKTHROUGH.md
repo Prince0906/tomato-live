@@ -109,8 +109,9 @@ in `migrations/001_init.sql`.
 
 - *Can two transactions deadlock?* We always lock the order first and the rider second, so nobody
   can hold a rider while waiting for an order that someone else holds.
-- *What if no rider is free?* The order stays READY. The sweeper tries again every 2 seconds, and
-  every 30 seconds once the order is over 5 minutes old.
+- *What if no rider is free?* The order stays READY. When a nearby rider finishes an order,
+  `queueOrdersNear` tries the longest-waiting ones at once. The sweeper also tries every 2 seconds,
+  and every 30 seconds once the order is over 5 minutes old.
 - *What if Redis loses all its data?* Orders, offers and loads are in PostgreSQL. Positions return
   with the next pings, and the sweeper queues the waiting orders again. A test does exactly this.
 
@@ -178,8 +179,9 @@ and get a false answer in our name. Without the template, support would stop whe
 - *Can a customer trick the model into showing another order?* No. The tools take no order id. The
   server chose the order and checked the owner before the model was called.
 - *What does the model cost you when it is slow?* At most 8 seconds. Then the template answers.
-- *Can the check be wrong?* Yes, in the safe direction. "It has not been delivered yet" is true but
-  gets rejected, because we only look for the word. The customer then sees the plain template.
+- *Can the check be wrong?* Yes. It looks for words, not meaning. It allows "not delivered yet" when
+  that is true, but an unusual true sentence can be rejected, and the customer sees the plain template.
+  A false claim that uses none of our status words or times could still get through.
 
 ## 6. Bonus: rate limiting
 
@@ -201,3 +203,56 @@ can briefly send up to twice the limit.
 - *Why count by user and not by IP?* A whole office can share one IP address.
 - *Why are pings not limited?* They are the normal load, and each one is a single cheap Redis trip.
 - *Why Redis and not memory?* With several servers, each would keep its own count.
+
+## 7. The simulator and the integrity check
+
+**What and why.** `scripts/simulate.ts` behaves like 100 riders and a flow of 300 orders over 2
+minutes. Riders move, ping, poll, sometimes ignore an offer, and send every accept twice at once.
+
+**One request traced: the check at the end.** `GET /api/eval/integrity` runs `checkIntegrity` in
+`src/eval/integrity.ts`. It counts orders accepted twice, riders over capacity now or at any past
+assignment, and riders whose `load` differs from the slots they really hold.
+
+**Design choice.** The check reads the real tables. The alternative was trusting what the simulator
+saw. We do both, because a client cannot see a wrong `load` value.
+
+**What would break without it.** A slot that is never given back causes no error. Riders would just
+slowly stop getting offers.
+
+**Likely questions**
+
+- *Why do some orders take over 30 seconds to be accepted?* A few simulated riders ignore their
+  offer on purpose. The order waits 30 seconds, then moves on, as the brief asks.
+- *How do you know the check itself works?* A test breaks the data on purpose and expects it to notice.
+- *Did testing find real bugs?* Yes. A freed slot did not wake waiting orders at once, so an old order
+  could wait up to 30 seconds. Now `queueOrdersNear` in `src/dispatch/waiting.ts` does it.
+
+## Honest limitations
+
+- A rider who accepts and then goes silent keeps the order. We show it as `RIDER_DELAY`, but do not
+  reassign it. Next step: if they have not picked up and are offline for some minutes, take it back.
+- Item prices come from the client, because the contract has no menu.
+- The ETA uses assumed speed and ignores traffic and the rider's other order.
+- `SKIP LOCKED` can pass over a nearer rider who is locked at that moment. It favours speed.
+- Rate limits count per fixed minute, so a short burst across two minutes can be double the limit.
+- One process runs the API and the worker. The locks already work across several processes, so the
+  worker could be split out when load needs it.
+
+## The three questions in the brief
+
+**How do you prevent double assignment?**
+Accept, expiry and cancel all lock the order row first, so for one order they happen one at a time.
+Dispatch locks the order, checks again that it needs a rider, then locks one rider with a free slot
+and reserves it. If the code were still wrong, the database would refuse: one pending offer per order,
+one accepted offer per order, and load can never pass capacity.
+
+**What happens when a rider accepts after the timeout?**
+They get 409 `OFFER_EXPIRED`. Accept compares the deadline with the database clock while holding the
+order lock. So it is correct even if the expiry job has not run yet, and even if another rider is
+accepting the same order at that moment.
+
+**How do location writes scale?**
+A ping is one Redis round trip and never touches PostgreSQL. Redis keeps only the latest position, so
+memory depends on the number of riders, not pings. 10,000 riders pinging every 5 seconds is 2,000
+pings a second, and Redis usually handles far more than that. After that, we would split the positions
+by city, because a search never needs riders from another city. We have measured 100 riders, not 10,000.

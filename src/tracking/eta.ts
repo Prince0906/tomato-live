@@ -4,7 +4,7 @@ import { dropoffPoint, type OrderRow, restaurantPoint } from '../orders/model.js
 // Assumptions, not facts from the brief. Real values would come from past deliveries.
 const ROAD_FACTOR = 1.3; // roads are longer than a straight line
 const SPEED_KMH = 20;
-const SECONDS_PER_STOP = 120;
+export const SECONDS_PER_STOP = 120;
 
 export const travelSeconds = (from: Point, to: Point) => ((distanceKm(from, to) * ROAD_FACTOR) / SPEED_KMH) * 3600;
 

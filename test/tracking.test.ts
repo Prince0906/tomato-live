@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { openStream } from '../scripts/sse.js';
 import { dispatchOrder } from '../src/dispatch/assign.js';
+import { createToken } from '../src/auth/tokens.js';
+import { pool } from '../src/db.js';
 import { pointAtDistance } from '../src/geo.js';
+import { redis } from '../src/redis.js';
+import { removeOfflineRiders } from '../src/riders/locations.js';
 import { app, call, HOME, makeActors, paymentFor, placeOrder, sendWebhook, setStatus, start, stop } from './helpers.js';
 
 let base = '';
@@ -43,6 +47,30 @@ test('a customer sees every status, the moving rider, and a shrinking ETA', asyn
   await setStatus(order.id, rider.token, 'DELIVERED');
   await stream.done; // the server closes the stream after a final status
   assert.deepEqual([stream.events.at(-1).status, stream.events.at(-1).eta_seconds], ['DELIVERED', 0]);
+});
+
+test('repeated accepts send one event, and a silent rider disappears from the map', async () => {
+  const a = await makeActors();
+  const rider = a.riders[0]!;
+  const order = (await placeOrder(a)).body;
+  await sendWebhook(paymentFor(order));
+  await setStatus(order.id, a.restaurants[0]!.token, 'READY');
+  await redis.zadd('riders:last_seen', Date.now(), rider.id);
+  const offerId = (await dispatchOrder(order.id))!;
+  const owner = (await pool.query('SELECT rider_id FROM offers WHERE id = $1', [offerId])).rows[0].rider_id;
+  const token = createToken({ id: owner, role: 'rider' });
+  const stream = await openStream(`${base}/api/orders/${order.id}/track?token=${a.customers[0]!.token}`);
+  await stream.waitFor((e) => e.type === 'snapshot');
+  for (let i = 0; i < 4; i += 1) await call('POST', `/api/riders/${owner}/offers/${offerId}/accept`, token);
+  await stream.waitFor((e) => e.rider);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(stream.events.filter((e) => e.type === 'status').length, 1);
+
+  await redis.zadd('riders:last_seen', Date.now() - 61_000, owner);
+  await removeOfflineRiders();
+  const gone = await stream.waitFor((e) => e.type === 'location');
+  assert.deepEqual([gone.rider, gone.eta_seconds], [null, null]);
+  stream.close();
 });
 
 test('tracking needs a valid token from someone on the order', async () => {

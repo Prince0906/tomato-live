@@ -59,6 +59,9 @@ export async function removeOfflineRiders(): Promise<void> {
   // ping, at most 5 seconds later.
   // Take them out of the map but keep last-seen for a day, so we can still say when they left.
   const silent = await redis.zrangebyscore(LAST_SEEN, cutoff - 60_000, `(${cutoff}`);
-  if (silent.length > 0) await redis.zrem(POSITIONS, ...silent);
+  for (const riderId of silent) {
+    // Only the first removal returns 1, so trackers are told once that the position is unknown.
+    if (await redis.zrem(POSITIONS, riderId)) await redis.publish(riderChannel(riderId), 'null');
+  }
   await redis.zremrangebyscore(LAST_SEEN, 0, Date.now() - 86_400_000);
 }

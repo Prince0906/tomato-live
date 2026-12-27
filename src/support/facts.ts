@@ -8,7 +8,7 @@ import { type DelayReason, delayReason } from './delay.js';
 export type OrderFacts = {
   order_id: string;
   status: OrderStatus;
-  delay_reason: DelayReason;
+  delay_reason: DelayReason | null;
   eta_seconds: number | null;
   rider_assigned: boolean;
 };
@@ -41,6 +41,8 @@ export async function listDelays() {
   );
   const orders = await Promise.all(active.rows.map(factsAbout));
   const counts: Partial<Record<DelayReason, number>> = {};
-  for (const order of orders) counts[order.delay_reason] = (counts[order.delay_reason] ?? 0) + 1;
+  for (const { delay_reason } of orders) {
+    if (delay_reason) counts[delay_reason] = (counts[delay_reason] ?? 0) + 1;
+  }
   return { counts, orders };
 }

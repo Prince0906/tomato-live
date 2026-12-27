@@ -26,7 +26,7 @@ async function lockOffer(tx: PoolClient, offerId: string): Promise<OfferRow | nu
 }
 
 export async function acceptOffer(offerId: string, riderId: string) {
-  const order = await transaction(async (tx) => {
+  const { order, changed } = await transaction(async (tx) => {
     const offer = await lockOffer(tx, offerId);
     if (!offer || offer.rider_id !== riderId) throw notFound('Offer not found');
     if (offer.order_status === 'CANCELLED') throw conflict('OFFER_CLOSED', 'The order was cancelled');
@@ -43,9 +43,9 @@ export async function acceptOffer(offerId: string, riderId: string) {
         [offer.order_id, riderId],
       );
     }
-    return findOrder(tx, offer.order_id);
+    return { order: await findOrder(tx, offer.order_id), changed: offer.status === 'PENDING' };
   });
-  announceOrderChange(order.id); // trackers learn who the rider is
+  if (changed) announceOrderChange(order.id); // trackers learn who the rider is
   return order;
 }
 

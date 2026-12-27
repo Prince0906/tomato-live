@@ -1,6 +1,12 @@
 # Tomato Live
 
-Order dispatch and live tracking backend. Live API docs are at `/docs`.
+Order dispatch and live tracking backend. When food is ready, a background worker offers the order
+to the nearest free rider. No order goes to two riders, no rider carries more than they can, and the
+customer watches the rider move live with an ETA.
+
+- **Live API:** https://tomato-live-production-fc46d26d.up.railway.app
+- **API docs:** https://tomato-live-production-fc46d26d.up.railway.app/docs
+- **How the code works:** [WALKTHROUGH.md](WALKTHROUGH.md)
 
 ## Run it
 
@@ -16,3 +22,121 @@ npm run dev
 ```
 
 Open http://localhost:3000/docs. Migrations run at startup.
+
+| Command | What it does |
+|---|---|
+| `npm test` | Integration tests, including the dispatch races. **Empties the local database first** |
+| `npm run check:live -- --url <url>` | Checks each requirement against a running server (about 90 seconds) |
+| `npm run simulate -- --url <url>` | 100 moving riders and 300 orders in 2 minutes, then a database check. Change it with `--riders`, `--orders`, `--seconds` |
+
+Without `--url`, the last two use `LIVE_URL` from `.env`, then localhost.
+
+## Architecture
+
+```
+customer / restaurant / rider / payment provider
+        |  HTTP                               ^  SSE: status, rider position, ETA
+        v                                     |
+  +-----------------------------------------------------+
+  |  one Node process                                   |
+  |  HTTP API: auth, orders, payments, riders, support  |
+  |  tracking (SSE)           dispatch worker + sweeper |
+  +-----------------------------------------------------+
+        |                          |
+   PostgreSQL                    Redis
+   orders, offers,               rider positions (GEO), last seen,
+   payments, rider load          job queue (BullMQ), pub/sub, rate limits
+```
+
+PostgreSQL is the source of truth. Everything in Redis can be rebuilt.
+
+| Folder | What it does |
+|---|---|
+| `src/auth` | Sign-up, login, JWT checks |
+| `src/orders` | Order creation, state machine |
+| `src/payments` | Signature check, webhook |
+| `src/riders` | Location pings, nearest-rider search, rider endpoints |
+| `src/dispatch` | Queue, worker, offers, sweeper |
+| `src/tracking` | ETA, pub/sub, SSE |
+| `src/support` | Delay rules, LLM tools, answer check |
+| `src/eval` | Test hooks from the brief |
+
+## Try an order
+
+With `EVAL_HOOKS_ENABLED=true`, create test users and copy the ids and tokens from the reply:
+
+```bash
+curl -X POST localhost:3000/api/eval/actors -H 'content-type: application/json' \
+  -d '{"riders": 2, "restaurants": 1, "customers": 1, "near": {"lat": 12.97, "lng": 77.59}, "rider_capacity": 2}'
+```
+
+```bash
+curl -X POST localhost:3000/api/orders -H "authorization: Bearer $CUSTOMER_TOKEN" \
+  -H 'idempotency-key: order-1' -H 'content-type: application/json' \
+  -d "{\"restaurant_id\": \"$RESTAURANT_ID\", \"items\": [{\"name\": \"Thali\", \"price\": 180, \"quantity\": 1}]}"
+```
+
+Then the signed payment webhook moves it to ACCEPTED, the restaurant posts READY, and a rider sees the
+offer at `GET /api/riders/:id/offers`. `scripts/live-check.ts` shows the full flow in code.
+
+## Live tracking (SSE)
+
+`GET /api/orders/:id/track` with an `Authorization: Bearer` header. Browsers cannot send that header
+from EventSource, so `?token=` works too:
+
+```js
+const events = new EventSource(`/api/orders/${id}/track?token=${token}`);
+events.onmessage = (event) => console.log(JSON.parse(event.data));
+```
+
+```json
+{"type": "location", "order_id": "...", "status": "PICKED_UP", "rider": {"id": "...", "lat": 13.02, "lng": 77.61}, "eta_seconds": 494, "updated_at": "..."}
+```
+
+`type` is `snapshot` (sent first), `status` or `location`. The stream closes after DELIVERED or CANCELLED.
+
+## Settings
+
+`.env.example` lists every setting. In production, set `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`,
+`PAYMENT_WEBHOOK_SECRET`, `LLM_API_KEY`, `ADMIN_EMAIL` and `ADMIN_PASSWORD`. `GET /health` shows
+which ones are set, never their values.
+
+## Our decisions where the brief is open
+
+Every error looks like `{"error": {"code", "message", "details"}}`.
+
+| Status | Meaning |
+|---|---|
+| 400 / 401 / 403 / 404 | Invalid input / no valid token / not allowed / not found |
+| 409 | The order or offer is in the wrong state, for example `ILLEGAL_TRANSITION`, `OFFER_EXPIRED` |
+| 422 | Idempotency key reused with a different body, or a payment with the wrong amount |
+| 429 | Rate limited |
+
+| From → To | Who |
+|---|---|
+| PLACED → ACCEPTED | Only the payment webhook |
+| ACCEPTED → READY | That restaurant, or admin |
+| READY → PICKED_UP → DELIVERED | The assigned rider, or admin |
+| PLACED or ACCEPTED → CANCELLED | That customer, that restaurant, or admin |
+| READY → CANCELLED | That restaurant, or admin |
+
+- Accepting an offer sets `rider_id`. The status stays READY until pick-up.
+- Cancelling an order that was paid for sets `refund_due`.
+- A repeated payment event gets 200 with `"duplicate": true` and changes nothing.
+- An offer reserves the rider's slot at once. Expiry, delivery or cancellation gives it back.
+- The ETA is straight-line distance x 1.3 at 20 km/h, plus 2 minutes per stop. These are assumptions.
+- **Test riders:** riders and restaurants from one `/api/eval/actors` call share a batch. Dispatch tries
+  the restaurant's own batch first, then everyone else, nearest first in each group. This stops
+  riders left over from an earlier test run from taking new offers. It affects test users only.
+
+[DECISIONS.md](DECISIONS.md) lists the smaller decisions made while building.
+
+## Known limitations
+
+- There is no menu, so item prices come from the client. A real system would look prices up.
+- A rider who accepts and then disappears keeps the order. An admin can cancel it, and it shows as
+  `RIDER_DELAY`, but nothing reassigns it.
+- The support answer check looks for status words and times. It is not a full fact checker.
+- The ETA ignores traffic and the rider's other order.
+- If the nearest rider's row is locked for a few milliseconds, dispatch offers to the next one.
+- `/api/eval/*` is open to anyone while `EVAL_HOOKS_ENABLED=true`. Turn it off in real use.

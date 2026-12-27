@@ -38,7 +38,7 @@ export async function streamOrder(orderId: string, response: ServerResponse): Pr
   };
 
   const onRiderMoved = (message: string) => {
-    position = JSON.parse(message) as Point;
+    position = JSON.parse(message) as Point | null; // null: the rider went offline
     send('location'); // uses the order we already hold, so a ping costs no database read
   };
 

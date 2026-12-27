@@ -22,3 +22,9 @@ CLAUDE.md holds the decisions made before coding. This file holds the ones made 
 | Support replies include `answered_by`: `llm` or `template` | Shows openly when the fallback was used |
 | A READY order with no rider and no pending offer is `NO_RIDER_AVAILABLE` at once. With a pending offer, only after 60 seconds | While a rider is deciding, nothing is wrong yet |
 | Delay limits: 15 minutes in the kitchen, 15 minutes for a rider to reach the restaurant, 1.5 x the expected trip | Assumptions that an ops team would tune |
+| `GET /api/eval/integrity` returns counts of broken rules, behind the eval flag | It proves the rules in the live database without giving out database access |
+| When a slot frees, the 3 longest-waiting orders in the area are tried at once | Found in review: waiting for the sweeper could take up to 30 seconds for old orders |
+| Latitude is limited to ±85.05 | Redis GEO cannot store anything beyond it |
+| Payment amounts are compared after rounding to paise | A client may send 299.96999999999997 for 299.97 |
+| A delivered order keeps the reason for its first slow step. A cancelled order has `delay_reason: null` | Support must not call a late order "on time" just because it has arrived |
+| When a rider goes offline, trackers get an event with `rider: null` and `eta_seconds: null` | An old position shown as live would mislead the customer |
