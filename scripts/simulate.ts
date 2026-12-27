@@ -22,7 +22,9 @@ let ignored = 0;
 let mostHeld = 0;
 let running = true;
 
-const count = (problem: string) => problems.set(problem, (problems.get(problem) ?? 0) + 1);
+function count(problem: string): void {
+  problems.set(problem, (problems.get(problem) ?? 0) + 1);
+}
 const between = (low: number, high: number) => low + Math.random() * (high - low);
 
 /** Runs a request. Counts network errors and 5xx replies instead of stopping the run. */

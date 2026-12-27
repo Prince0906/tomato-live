@@ -139,7 +139,7 @@ test('cancelling during a pending offer frees the rider and closes the offer', a
   assert.equal(cancel.status, 200);
   assert.ok([200, 409].includes(late.status)); // either order is fine, but the end state is the same
   assert.equal(await loadOf(near), 0);
-  assert.equal((await accept(near, offerId)).status === 200, late.status === 200);
+  assert.equal((await accept(near, offerId)).body.error.code, 'OFFER_CLOSED');
   assert.equal(await dispatchOrder(order.id), null);
 });
 
@@ -168,7 +168,7 @@ test('a rider cannot ping, list or accept as someone else', async () => {
   const { near, far } = await nearAndFar();
   assert.equal((await call('POST', `/api/riders/${near.id}/location`, far.token, { lat: 1, lng: 1 })).status, 403);
   assert.equal((await call('GET', `/api/riders/${near.id}/offers`, far.token)).status, 403);
-  assert.equal((await ping(near, { lat: 91, lng: 0 })).status, 400);
+  assert.equal((await ping(near, { lat: 86, lng: 0 })).status, 400);
 });
 
 test('the sweeper recovers orders and offers whose jobs were lost', async () => {
@@ -184,6 +184,23 @@ test('the sweeper recovers orders and offers whose jobs were lost', async () => 
   await sweep();
   assert.equal((await accept(near, offer.offer_id)).body.error.code, 'OFFER_EXPIRED');
   await waitFor(async () => (await offersOf(near)).some((o: { order_id: string }) => o.order_id === order.id));
+  await stopWorker();
+});
+
+test('a freed slot goes to a waiting order at once, even an old one', async () => {
+  const home = newArea();
+  const a = await makeActors({ rider_capacity: 1 }, home);
+  const rider = a.riders[0]!;
+  const first = await readyOrder(a);
+  await accept(rider, (await dispatchOrder(first.id))!);
+  const old = await readyOrder(a);
+  await pool.query(`UPDATE orders SET ready_at = now() - interval '10 minutes', next_dispatch_at = now() + interval '30 seconds' WHERE id = $1`, [old.id]);
+  const stopWorker = startDispatch();
+  await setStatus(first.id, rider.token, 'PICKED_UP');
+  await setStatus(first.id, rider.token, 'DELIVERED');
+  const freedAt = Date.now();
+  await waitFor(async () => (await offersOf(rider)).some((o: { order_id: string }) => o.order_id === old.id));
+  assert.ok(Date.now() - freedAt < 1500);
   await stopWorker();
 });
 

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { pool } from '../db.js';
 import { type Point, pointAtDistance, pointSchema } from '../geo.js';
 import { ApiError, badRequest, notFound } from '../http/errors.js';
+import { storableText } from '../http/text.js';
 import { findOrder, type OrderRow } from './model.js';
 
 const MAX_TOTAL = 1_000_000;
@@ -20,7 +21,7 @@ function useStandardNames(input: unknown): unknown {
 }
 
 const itemSchema = z.object({
-  name: z.string().max(200).optional(),
+  name: storableText().max(200).optional(),
   price: z.number().min(0).max(MAX_TOTAL).optional(),
   quantity: z.number().int().min(1).max(1000).default(1),
 });

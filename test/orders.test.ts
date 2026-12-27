@@ -47,6 +47,15 @@ test('order input is validated and names the field', async () => {
   assert.equal(noKey.status, 400);
 });
 
+test('text the database cannot store is a 400, not a 500', async () => {
+  assert.equal((await placeOrder(a, { items: [{ name: 'a\u0000b', price: 5 }] })).status, 400);
+  assert.equal((await placeOrder(a, { items: [{ name: '\ud800', price: 5 }] })).status, 400);
+  const order = (await placeOrder(a)).body;
+  assert.equal((await sendWebhook(paymentFor(order, 'a\u0000b'))).status, 400);
+  assert.equal((await call('GET', '/api/orders/%zz', a.customers[0]!.token)).body.error.code, 'BAD_REQUEST');
+  assert.equal((await call('GET', '/api/riders/nearby?lat=&lng=', a.restaurants[0]!.token)).status, 400);
+});
+
 test('total comes from items, or from total when items have no prices', async () => {
   assert.equal((await placeOrder(a)).body.total, 199);
   assert.equal((await placeOrder(a, { items: [{ price: 0.1, qty: 3 }] })).body.total, 0.3);

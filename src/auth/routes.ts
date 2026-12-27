@@ -6,13 +6,14 @@ import { pointSchema } from '../geo.js';
 import { docSchema } from '../http/docs.js';
 import { badRequest, conflict, unauthorized } from '../http/errors.js';
 import { limitRate } from '../http/rate-limit.js';
+import { storableText } from '../http/text.js';
 import { hashPassword, passwordMatches } from './passwords.js';
 import { createToken, type Role } from './tokens.js';
 
 // "admin" is missing on purpose: nobody can sign up as an admin.
 const registerSchema = z.object({
   role: z.enum(['customer', 'restaurant', 'rider']),
-  name: z.string().trim().min(1).max(100),
+  name: storableText().trim().min(1).max(100),
   email: z.email().max(200).toLowerCase(),
   password: z.string().min(8).max(200),
   location: pointSchema.optional().describe('Required for restaurants'),

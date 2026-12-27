@@ -5,7 +5,7 @@ import { findOrder } from '../orders/model.js';
 import { announceOrderChange } from '../tracking/events.js';
 import { queueDispatch } from './queue.js';
 
-type OfferRow = { id: string; order_id: string; rider_id: string; status: string; overdue: boolean };
+type OfferRow = { id: string; order_id: string; rider_id: string; status: string; overdue: boolean; order_status: string };
 
 /**
  * Locks the offer's order, then reads the offer. Everything that changes an offer takes this
@@ -18,7 +18,8 @@ async function lockOffer(tx: PoolClient, offerId: string): Promise<OfferRow | nu
   // clock_timestamp() is the time right now. now() is when the transaction began, which
   // could be before the deadline if we waited for the lock.
   const offer = await tx.query<OfferRow>(
-    'SELECT id, order_id, rider_id, status, expires_at <= clock_timestamp() AS overdue FROM offers WHERE id = $1',
+    `SELECT f.id, f.order_id, f.rider_id, f.status, f.expires_at <= clock_timestamp() AS overdue, o.status AS order_status
+     FROM offers f JOIN orders o ON o.id = f.order_id WHERE f.id = $1`,
     [offerId],
   );
   return offer.rows[0]!;
@@ -28,7 +29,7 @@ export async function acceptOffer(offerId: string, riderId: string) {
   const order = await transaction(async (tx) => {
     const offer = await lockOffer(tx, offerId);
     if (!offer || offer.rider_id !== riderId) throw notFound('Offer not found');
-    if (offer.status === 'CANCELLED') throw conflict('OFFER_CLOSED', 'The order was cancelled');
+    if (offer.order_status === 'CANCELLED') throw conflict('OFFER_CLOSED', 'The order was cancelled');
     // Check the clock as well as the status: the expiry job may not have run yet.
     if (offer.status === 'EXPIRED' || (offer.status === 'PENDING' && offer.overdue)) {
       throw conflict('OFFER_EXPIRED', 'The 30 seconds to accept this offer are over');

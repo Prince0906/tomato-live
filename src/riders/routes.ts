@@ -4,7 +4,7 @@ import { type Actor, requireActor } from '../auth/tokens.js';
 import { config } from '../config.js';
 import { pool } from '../db.js';
 import { acceptOffer, listOffers } from '../dispatch/offers.js';
-import { pointSchema } from '../geo.js';
+import { MAX_LAT, pointSchema } from '../geo.js';
 import { docSchema, secured } from '../http/docs.js';
 import { forbidden, notFound } from '../http/errors.js';
 import { toJson } from '../orders/model.js';
@@ -13,8 +13,9 @@ import { findOnlineRiders, getPosition, saveLocation } from './locations.js';
 const riderParams = z.object({ id: z.uuid() });
 const offerParams = z.object({ id: z.uuid(), offerId: z.uuid() });
 const nearbyQuery = z.object({
-  lat: z.coerce.number().min(-90).max(90),
-  lng: z.coerce.number().min(-180).max(180),
+  // Query values are text. An empty one must be an error, but Number('') is 0.
+  lat: z.string().min(1).transform(Number).pipe(z.number().min(-MAX_LAT).max(MAX_LAT)),
+  lng: z.string().min(1).transform(Number).pipe(z.number().min(-180).max(180)),
   radius_km: z.coerce.number().positive().max(50).default(config.searchRadiusKm),
 });
 

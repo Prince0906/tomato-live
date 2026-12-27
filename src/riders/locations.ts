@@ -11,12 +11,15 @@ export const riderChannel = (riderId: string) => `rider:${riderId}`;
 
 /** Stores one ping. The three commands share one network round trip. */
 export async function saveLocation(riderId: string, point: Point): Promise<void> {
-  await redis
+  const replies = await redis
     .pipeline()
     .geoadd(POSITIONS, point.lng, point.lat, riderId)
     .zadd(LAST_SEEN, Date.now(), riderId)
     .publish(riderChannel(riderId), JSON.stringify(point))
     .exec();
+  // A pipeline does not throw when one command fails, so look for errors.
+  const failed = replies?.find(([error]) => error);
+  if (failed) throw failed[0];
 }
 
 const isFresh = (lastSeen: string | null | undefined) =>
@@ -52,6 +55,8 @@ export async function findOnlineRiders(center: Point, radiusKm: number) {
 /** Housekeeping only. Searches check last-seen themselves, so running late is harmless. */
 export async function removeOfflineRiders(): Promise<void> {
   const cutoff = Date.now() - config.offlineSeconds * 1000;
+  // A ping that lands between these two commands is dropped from the map until the next
+  // ping, at most 5 seconds later.
   // Take them out of the map but keep last-seen for a day, so we can still say when they left.
   const silent = await redis.zrangebyscore(LAST_SEEN, cutoff - 60_000, `(${cutoff}`);
   if (silent.length > 0) await redis.zrem(POSITIONS, ...silent);

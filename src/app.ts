@@ -1,4 +1,4 @@
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { registerAuthRoutes } from './auth/routes.js';
 import { registerEvalRoutes } from './eval/routes.js';
 import { registerDocs } from './http/docs.js';
@@ -20,7 +20,13 @@ export async function buildApp(): Promise<FastifyInstance> {
         req: (request) => ({ method: request.method, url: request.url.replace(/token=[^&]+/, 'token=REDACTED') }),
       },
     },
+    // The client's IP address comes from X-Forwarded-For. Safe on Railway, which replaces
+    // whatever the client sent. On a host that keeps it, clients could fake their address.
     trustProxy: true,
+    // Errors before routing, such as a broken URL, should have our format too.
+    frameworkErrors: (error, _request, reply) => {
+      (reply as FastifyReply).status(error.statusCode ?? 400).send({ error: { code: 'BAD_REQUEST', message: error.message, details: null } });
+    },
   });
 
   // Some clients send "Content-Type: application/json" with no body, for example

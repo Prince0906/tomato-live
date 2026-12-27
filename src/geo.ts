@@ -1,7 +1,10 @@
 import { z } from 'zod';
 
+// Redis GEO uses a map projection that ends here. Nobody delivers food beyond it.
+export const MAX_LAT = 85.05;
+
 export const pointSchema = z.object({
-  lat: z.number().min(-90).max(90),
+  lat: z.number().min(-MAX_LAT).max(MAX_LAT),
   lng: z.number().min(-180).max(180),
 });
 export type Point = z.infer<typeof pointSchema>;
@@ -26,7 +29,7 @@ export function pointAtDistance(from: Point, km: number, angle: number): Point {
   // A degree of longitude gets shorter towards the poles.
   const kmPerLngDegree = KM_PER_DEGREE * Math.max(Math.cos(radians(from.lat)), 0.01);
   const lng = from.lng + (km * Math.sin(angle)) / kmPerLngDegree;
-  return { lat: Math.min(90, Math.max(-90, lat)), lng: ((lng + 540) % 360) - 180 };
+  return { lat: Math.min(MAX_LAT, Math.max(-MAX_LAT, lat)), lng: ((lng + 540) % 360) - 180 };
 }
 
 export function randomPointNear(center: Point, minKm: number, maxKm: number): Point {

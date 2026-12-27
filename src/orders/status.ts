@@ -2,9 +2,10 @@ import type { PoolClient } from 'pg';
 import type { Actor, Role } from '../auth/tokens.js';
 import { transaction } from '../db.js';
 import { queueDispatch } from '../dispatch/queue.js';
+import { queueOrdersNear } from '../dispatch/waiting.js';
 import { conflict, forbidden } from '../http/errors.js';
 import { announceOrderChange } from '../tracking/events.js';
-import { findOrder, isParty, type OrderRow, type OrderStatus } from './model.js';
+import { findOrder, isFinal, isParty, type OrderRow, type OrderStatus } from './model.js';
 
 /** For each target status: where an order may come from, and who may move it. */
 const TRANSITIONS: Partial<Record<OrderStatus, Partial<Record<OrderStatus, Role[]>>>> = {
@@ -79,6 +80,10 @@ export async function changeStatus(orderId: string, actor: Actor, target: OrderS
   });
   // After the commit. Queued earlier, a fast worker could look before READY is visible.
   if (result.changed && target === 'READY') queueDispatch(orderId);
+  if (result.changed && isFinal(target)) {
+    // Not awaited: the sweeper does the same work a little later if this fails.
+    queueOrdersNear(result.order).catch((error: Error) => console.error('wake-up failed:', error.message));
+  }
   if (result.changed) announceOrderChange(orderId);
   return result;
 }

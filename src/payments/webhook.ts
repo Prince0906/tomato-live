@@ -5,12 +5,13 @@ import { config } from '../config.js';
 import { transaction } from '../db.js';
 import { docSchema } from '../http/docs.js';
 import { ApiError, badRequest, conflict } from '../http/errors.js';
+import { storableText } from '../http/text.js';
 import { findOrder } from '../orders/model.js';
 import { announceOrderChange } from '../tracking/events.js';
 import { verifySignature } from './signature.js';
 
 const eventSchema = z.object({
-  id: z.string().min(1).max(200),
+  id: storableText().min(1).max(200),
   type: z.string(),
   data: z.object({ order_id: z.uuid(), amount: z.number().positive() }),
 });
