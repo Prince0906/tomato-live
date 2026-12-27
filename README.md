@@ -46,8 +46,8 @@ The restaurant is at 12.9716, 77.5946. The rider gets offers only after sending 
 | G1 Integration tests for dispatch races | Built | `test/dispatch.test.ts` |
 | G2 Simulator | Built | `scripts/simulate.ts`: 100 moving riders, 300 orders by default |
 | Bonus: rate limiting | Built | `src/http/rate-limit.ts`. `check:live` |
-| Bonus: batching 2 orders on one route | **Not built** | A rider can hold 2 orders, but we do not group orders by route |
-| Bonus: surge-aware assignment | **Not built** | |
+| Bonus: batching 2 orders on one route | **Not built** | A rider can hold 2 orders, but we do not group orders by route. The design is in [ARCHITECTURE.md](ARCHITECTURE.md#future-features) |
+| Bonus: surge-aware assignment | **Not built** | Its limits need real demand data, so we could not show that it helps. The design is in [ARCHITECTURE.md](ARCHITECTURE.md#future-features) |
 
 ## Run it
 
@@ -127,7 +127,12 @@ from EventSource, so `?token=` works too:
 
 ```js
 const events = new EventSource(`/api/orders/${id}/track?token=${token}`);
-events.onmessage = (event) => console.log(JSON.parse(event.data));
+events.onmessage = (event) => {
+  const update = JSON.parse(event.data);
+  console.log(update);
+  // Without this, the browser reconnects again and again after the order has ended.
+  if (['DELIVERED', 'CANCELLED'].includes(update.status)) events.close();
+};
 ```
 
 ```json

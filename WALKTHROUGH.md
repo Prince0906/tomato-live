@@ -280,3 +280,39 @@ A ping is one Redis round trip and never touches PostgreSQL. Redis keeps only th
 memory depends on the number of riders, not pings. 10,000 riders pinging every 5 seconds is 2,000
 pings a second, and Redis usually handles far more than that. After that, we would split the positions
 by city, because a search never needs riders from another city. We have measured 100 riders, not 10,000.
+
+## The 8 hardest architecture questions
+
+Short answers to say out loud. The numbers behind them are in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+1. **Can this handle 50,000 orders a day?**
+   I estimate a dinner peak of about 3 orders and 1,200 pings a second. On the live server I measured 2.5
+   orders a second, but only 100 riders, and on my laptop one process handled about 14,000 requests a second.
+   So I expect it to hold, but I have not proved the ping load on the live server.
+2. **What breaks first at 10 times the load?**
+   The single Node process, at about 6 times the peak by my estimate, because pings and offer polls add up
+   to 24,000 requests a second. I would run several copies, then send offers to riders instead of letting
+   them poll, because every poll reads PostgreSQL.
+3. **Why lock rows in PostgreSQL and not in Redis?**
+   The lock and the data are in the same place, so they commit or roll back together. A Redis lock can expire
+   while its owner is still working, and then two workers think they own the order. If my code were still
+   wrong, the unique indexes and the load check would refuse the write.
+4. **What happens if Redis goes down?**
+   Nothing important is lost, because orders, offers and payments are in PostgreSQL. But creating orders waits
+   too, because the rate limiter asks Redis first, and that is a weakness. I would let orders through when the
+   limiter gets no answer within a short time.
+5. **What if the server crashes in the middle of a dispatch?**
+   The transaction rolls back, so there is never half an assignment. BullMQ sees that the job has stopped and
+   runs it again, which took 30 seconds when I tested it. If the offer was already saved, the sweeper expires it on time.
+6. **Why have both a queue and a sweeper?**
+   The queue is fast: it starts the work as soon as an order is READY. The sweeper is the safety net: every
+   2 seconds it looks in PostgreSQL for orders and offers whose job was lost. Two jobs for one order are
+   harmless, because dispatch locks the order and checks it again.
+7. **Why run the API and the worker in one process?**
+   At this size it is simpler to deploy and to explain, and the brief allows it. The cost is that a busy API
+   slows dispatch, and one crash stops both. They only talk through the queue and the database, so the worker
+   can move to its own process later.
+8. **How would you add batching without breaking the rules?**
+   I would only change which rider is tried first: one who is already going to that restaurant for a customer
+   nearby. Each order would still have its own offer and take its own slot, so the locks and limits stay the
+   same. The risk is that this rider is not the nearest, so I would allow a delay of 3 minutes at most.
