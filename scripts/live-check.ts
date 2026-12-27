@@ -1,0 +1,61 @@
+// Proves the mandatory requirements against a running server: npm run check:live
+import { randomUUID } from 'node:crypto';
+import { type Actors, BASE, call, nowSeconds, pay, placeOrder, setStatus } from './client.js';
+
+const NEAR = { lat: 12.9716 + Math.random() / 10, lng: 77.5946 + Math.random() / 10 };
+let failures = 0;
+function check(name: string, actual: unknown, expected: unknown): void {
+  const ok = JSON.stringify(actual) === JSON.stringify(expected);
+  if (!ok) failures += 1;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}  ->  ${JSON.stringify(actual)}${ok ? '' : `, expected ${JSON.stringify(expected)}`}`);
+}
+const makeActors = async (counts: object): Promise<Actors> =>
+  (await call('POST', '/api/eval/actors', undefined, { riders: 0, restaurants: 1, customers: 1, near: NEAR, rider_capacity: 2, ...counts })).body;
+
+async function checkAuthAndOrders(): Promise<void> {
+  console.log('\nM1 auth, M2 orders');
+  const a = await makeActors({ customers: 2, riders: 1 });
+  const [customer, stranger] = [a.customers[0]!, a.customers[1]!];
+  const restaurant = a.restaurants[0]!;
+  check('docs load', (await call('GET', '/docs/')).status, 200);
+  check('no token', (await call('POST', '/api/orders', undefined, {})).status, 401);
+  check('rider cannot place an order', (await placeOrder(a.riders[0]!, restaurant)).status, 403);
+  const invalid = await placeOrder(customer, restaurant, randomUUID(), { restaurant_id: 5 });
+  check('invalid body', [invalid.status, Object.keys(invalid.body.error)], [400, ['code', 'message', 'details']]);
+
+  const key = randomUUID();
+  const replies = await Promise.all(Array.from({ length: 10 }, () => placeOrder(customer, restaurant, key)));
+  check('10 parallel creates with one key make one order', new Set(replies.map((r) => r.body.id)).size, 1);
+  check('same key, different body', (await placeOrder(customer, restaurant, key, { items: [], total: 9 })).status, 422);
+  const order = replies[0]!.body;
+  check('order has id, status, total', [typeof order.id, order.status, order.total], ['string', 'PLACED', 180]);
+  check('stranger cannot read it', (await call('GET', `/api/orders/${order.id}`, stranger.token)).status, 403);
+  check('READY before payment', (await setStatus(order.id, restaurant, 'READY')).status, 409);
+  await pay(order);
+  check('DELIVERED is not requestable by restaurant', (await setStatus(order.id, restaurant, 'DELIVERED')).status, 403);
+  check('cancel after payment marks a refund', (await setStatus(order.id, customer, 'CANCELLED')).body.refund_due, true);
+  check('CANCELLED is final', (await setStatus(order.id, restaurant, 'READY')).status, 409);
+}
+
+async function checkPayments(): Promise<void> {
+  console.log('\nM6 payment webhook');
+  const a = await makeActors({});
+  const order = (await placeOrder(a.customers[0]!, a.restaurants[0]!)).body;
+  const status = async () => (await call('GET', `/api/orders/${order.id}`, a.customers[0]!.token)).body.status;
+  check('forged signature', (await pay(order, { secret: 'attacker' })).status, 401);
+  check('missing signature', (await call('POST', '/api/payments/webhook', undefined, { id: 'x' })).status, 401);
+  check('stale timestamp', (await pay(order, { at: nowSeconds() - 400 })).status, 401);
+  check('wrong amount', (await pay(order, { amount: 1 })).status, 422);
+  check('order is still', await status(), 'PLACED');
+  const id = `evt_${randomUUID()}`;
+  const copies = await Promise.all(Array.from({ length: 5 }, () => pay(order, { id })));
+  check('5 parallel copies: all 200', copies.map((r) => r.status), [200, 200, 200, 200, 200]);
+  check('5 parallel copies: applied once', copies.filter((r) => r.body.duplicate === false).length, 1);
+  check('order is now', await status(), 'ACCEPTED');
+}
+
+console.log(`Checking ${BASE} at ${new Date().toISOString()}`);
+await checkAuthAndOrders();
+await checkPayments();
+console.log(failures === 0 ? '\nALL PASSED' : `\n${failures} FAILED`);
+process.exit(failures === 0 ? 0 : 1);

@@ -1,0 +1,59 @@
+import { config } from '../config.js';
+import type { Point } from '../geo.js';
+import { redis } from '../redis.js';
+
+const POSITIONS = 'riders:positions'; // Redis GEO: rider id -> position
+const LAST_SEEN = 'riders:last_seen'; // sorted set: rider id -> time of last ping in ms
+
+export type RiderPosition = Point & { last_seen: string; online: boolean };
+
+export const riderChannel = (riderId: string) => `rider:${riderId}`;
+
+/** Stores one ping. The three commands share one network round trip. */
+export async function saveLocation(riderId: string, point: Point): Promise<void> {
+  await redis
+    .pipeline()
+    .geoadd(POSITIONS, point.lng, point.lat, riderId)
+    .zadd(LAST_SEEN, Date.now(), riderId)
+    .publish(riderChannel(riderId), JSON.stringify(point))
+    .exec();
+}
+
+const isFresh = (lastSeen: string | null | undefined) =>
+  lastSeen != null && Date.now() - Number(lastSeen) <= config.offlineSeconds * 1000;
+
+export async function getPosition(riderId: string): Promise<RiderPosition | null> {
+  const [positions, lastSeen] = await Promise.all([
+    redis.geopos(POSITIONS, riderId),
+    redis.zscore(LAST_SEEN, riderId),
+  ]);
+  const position = positions[0];
+  if (!position || lastSeen == null) return null;
+  return {
+    lng: Number(position[0]),
+    lat: Number(position[1]),
+    last_seen: new Date(Number(lastSeen)).toISOString(),
+    online: isFresh(lastSeen),
+  };
+}
+
+/** Online riders within `radiusKm`, nearest first. Load is not known here. */
+export async function findOnlineRiders(center: Point, radiusKm: number) {
+  const found = (await redis.geosearch(
+    POSITIONS, 'FROMLONLAT', center.lng, center.lat, 'BYRADIUS', radiusKm, 'km', 'ASC', 'WITHDIST',
+  )) as unknown as [string, string][];
+  if (found.length === 0) return [];
+  const lastSeen = await redis.zmscore(LAST_SEEN, ...found.map(([id]) => id));
+  return found
+    .filter((_, index) => isFresh(lastSeen[index]))
+    .map(([id, km]) => ({ id, distance_km: Number(km) }));
+}
+
+/** Housekeeping only. Searches check last-seen themselves, so running late is harmless. */
+export async function removeOfflineRiders(): Promise<void> {
+  const cutoff = Date.now() - config.offlineSeconds * 1000;
+  // Take them out of the map but keep last-seen for a day, so we can still say when they left.
+  const silent = await redis.zrangebyscore(LAST_SEEN, cutoff - 60_000, `(${cutoff}`);
+  if (silent.length > 0) await redis.zrem(POSITIONS, ...silent);
+  await redis.zremrangebyscore(LAST_SEEN, 0, Date.now() - 86_400_000);
+}

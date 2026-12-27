@@ -1,4 +1,5 @@
 import { buildApp } from './app.js';
+import { seedAdmin } from './auth/routes.js';
 import { config } from './config.js';
 import { migrate, pool } from './db.js';
 import { redis } from './redis.js';
@@ -20,6 +21,7 @@ const app = await buildApp();
 await app.listen({ port: config.port, host: '::' });
 console.log(`listening on ${config.port}`);
 await migrateWithRetry();
+await seedAdmin();
 console.log('database ready');
 
 async function shutdown(): Promise<void> {

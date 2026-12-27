@@ -12,7 +12,8 @@
     "start": "node --env-file-if-exists=.env dist/server.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test": "tsx --test --test-concurrency=1 test/*.test.ts",
-    "simulate": "tsx scripts/simulate.ts"
+    "simulate": "tsx scripts/simulate.ts",
+    "check:live": "tsx scripts/live-check.ts"
   },
   "dependencies": {
     "@fastify/swagger": "^9.10.0",
