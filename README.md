@@ -7,6 +7,46 @@ customer watches the rider move live with an ETA.
 - **Live API:** https://tomato-live-production-fc46d26d.up.railway.app
 - **API docs:** https://tomato-live-production-fc46d26d.up.railway.app/docs
 - **How the code works:** [WALKTHROUGH.md](WALKTHROUGH.md)
+- **Diagrams, data model and trade-offs:** [ARCHITECTURE.md](ARCHITECTURE.md)
+
+## Test logins
+
+These accounts exist on the live server. They hold no real data, and their passwords are used nowhere else.
+
+| Role | Email | Password | Id |
+|---|---|---|---|
+| Customer | `demo-customer@example.com` | `demo-customer-8e3fa53d` | `f5eeb0f2-e0ef-4f30-8a7c-e8b9f5f14c12` |
+| Restaurant | `demo-restaurant@example.com` | `demo-restaurant-4f3cdd49` | `a9959020-4b94-4752-9108-fd0e5087eb27` |
+| Rider | `demo-rider@example.com` | `demo-rider-68899ba1` | `ec3e0c18-9cf3-4b4d-86ab-fae500300046` |
+
+The admin login is available on request.
+
+```bash
+curl -X POST https://tomato-live-production-fc46d26d.up.railway.app/api/auth/login \
+  -H 'content-type: application/json' \
+  -d '{"email": "demo-customer@example.com", "password": "demo-customer-8e3fa53d"}'
+```
+
+The reply is `{"id", "role", "token"}`. Send the token as `Authorization: Bearer <token>`. It lasts 7 days.
+The restaurant is at 12.9716, 77.5946. The rider gets offers only after sending a location ping within
+5 km of it, and again at least every 60 seconds.
+
+## Feature status
+
+| Item | Status | Where, and how it is checked |
+|---|---|---|
+| M1 Auth and roles | Built | `src/auth`, `src/http/errors.ts`. `check:live` |
+| M2 Order state machine, idempotent creation | Built | `src/orders`. `check:live` |
+| M3 Rider locations, offline after 60 seconds | Built | `src/riders`, Redis GEO. `check:live` |
+| M4 Dispatch | Built | `src/dispatch`. `check:live` and `simulate` |
+| M5 Live tracking and ETA | Built | `src/tracking`, SSE. `check:live` |
+| M6 Payment webhook | Built | `src/payments`. `check:live` |
+| M7 AI support and delay reasons | Built | `src/support`, OpenAI. `check:live` |
+| G1 Integration tests for dispatch races | Built | `test/dispatch.test.ts` |
+| G2 Simulator | Built | `scripts/simulate.ts`: 100 moving riders, 300 orders by default |
+| Bonus: rate limiting | Built | `src/http/rate-limit.ts`. `check:live` |
+| Bonus: batching 2 orders on one route | **Not built** | A rider can hold 2 orders, but we do not group orders by route |
+| Bonus: surge-aware assignment | **Not built** | |
 
 ## Run it
 
