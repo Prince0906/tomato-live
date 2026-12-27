@@ -6,7 +6,7 @@ const ROAD_FACTOR = 1.3; // roads are longer than a straight line
 const SPEED_KMH = 20;
 const SECONDS_PER_STOP = 120;
 
-const travelSeconds = (from: Point, to: Point) => ((distanceKm(from, to) * ROAD_FACTOR) / SPEED_KMH) * 3600;
+export const travelSeconds = (from: Point, to: Point) => ((distanceKm(from, to) * ROAD_FACTOR) / SPEED_KMH) * 3600;
 
 /** Seconds until delivery. Null when there is no rider position to base it on. */
 export function etaSeconds(order: OrderRow, rider: Point | null): number | null {

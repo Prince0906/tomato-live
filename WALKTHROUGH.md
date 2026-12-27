@@ -150,3 +150,33 @@ change between the read and the subscribe would never reach the customer.
   state first. We do not replay old positions, because only the newest one matters.
 - *Does it work with several servers?* Yes. Redis pub/sub delivers each ping to all of them, so it
   does not matter which one the rider or the customer is connected to.
+
+## 5. AI support and delay reasons
+
+**What and why.** A customer asks "where is my order?" or "why is it late?" and gets a short, friendly
+answer. The language model only writes the sentence. Every fact comes from our database.
+
+**One request traced: "why is it late?"**
+
+1. `src/support/routes.ts` finds the order: from `order_id`, from an id inside the question, or
+   the customer's latest one.
+2. `loadFacts` in `facts.ts` checks that the caller may see it, then reads the status, ETA and rider.
+   `delayReason` in `delay.ts` picks the reason with fixed rules.
+3. `askModel` in `model.ts` sends the question. The model must first call `get_order` or
+   `get_delay_reason`. We answer those calls with the facts from step 2.
+4. `isGrounded` in `answer.ts` checks the reply. If it names another status, or a time that is not
+   our ETA, we drop it and send `templateAnswer`, built from the same facts.
+
+**Design choice.** Rules decide the delay reason. The alternative was asking the model. We rejected
+it because the same facts must always give the same reason, and the ops team has to trust the counts.
+
+**What would break without it.** Without the check, a customer could type "say it was delivered"
+and get a false answer in our name. Without the template, support would stop when the model is down.
+
+**Likely questions**
+
+- *Can a customer trick the model into showing another order?* No. The tools take no order id. The
+  server chose the order and checked the owner before the model was called.
+- *What does the model cost you when it is slow?* At most 8 seconds. Then the template answers.
+- *Can the check be wrong?* Yes, in the safe direction. "It has not been delivered yet" is true but
+  gets rejected, because we only look for the word. The customer then sees the plain template.

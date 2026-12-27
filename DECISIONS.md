@@ -19,3 +19,6 @@ CLAUDE.md holds the decisions made before coding. This file holds the ones made 
 | Pings publish to `rider:<id>`, and trackers follow the rider, instead of publishing to each active order | A ping never needs to look up orders |
 | ETA is `null` until a rider is assigned | There is no rider position to base it on, and a guess would look like a fact |
 | `GET /api/orders/:id` also returns `eta_seconds` | Clients without SSE can poll it |
+| Support replies include `answered_by`: `llm` or `template` | Shows openly when the fallback was used |
+| A READY order with no rider and no pending offer is `NO_RIDER_AVAILABLE` at once. With a pending offer, only after 60 seconds | While a rider is deciding, nothing is wrong yet |
+| Delay limits: 15 minutes in the kitchen, 15 minutes for a rider to reach the restaurant, 1.5 x the expected trip | Assumptions that an ops team would tune |

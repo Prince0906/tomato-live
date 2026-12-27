@@ -16,7 +16,7 @@ export const config = {
   adminEmail: env.ADMIN_EMAIL,
   adminPassword: env.ADMIN_PASSWORD,
   llmApiKey: env.LLM_API_KEY,
-  llmModel: env.LLM_MODEL || 'gpt-4o-mini',
+  llmModel: env.LLM_MODEL || 'gpt-4.1-mini',
   offerSeconds: 30,
   offlineSeconds: 60,
   searchRadiusKm: 5,
