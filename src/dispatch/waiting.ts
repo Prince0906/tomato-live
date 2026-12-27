@@ -1,6 +1,6 @@
 import { pool } from '../db.js';
 import type { OrderRow } from '../orders/model.js';
-import { queueDispatch } from './queue.js';
+import { queueDispatch, queueWakeUp } from './queue.js';
 
 const WAITING = `status = 'READY' AND rider_id IS NULL
   AND NOT EXISTS (SELECT 1 FROM offers f WHERE f.order_id = o.id AND f.status = 'PENDING')`;
@@ -32,5 +32,5 @@ export async function queueOrdersNear(finished: OrderRow): Promise<void> {
      ORDER BY o.ready_at LIMIT 3`,
     [finished.restaurant_lat, finished.restaurant_lng],
   );
-  for (const order of waiting.rows) queueDispatch(order.id);
+  for (const order of waiting.rows) queueWakeUp(order.id);
 }

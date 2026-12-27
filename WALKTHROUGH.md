@@ -244,6 +244,11 @@ slowly stop getting offers.
 - *How do you know the check itself works?* A test breaks the data on purpose and expects it to notice.
 - *Did testing find real bugs?* Yes. A freed slot did not wake waiting orders at once, so an old order
   could wait up to 30 seconds. Now `queueOrdersNear` in `src/dispatch/waiting.ts` does it.
+- *Was there a race in that fix?* Yes. The wake-up used the job id `dispatch-<orderId>`. BullMQ drops a
+  new job if one with the same id is still running. So if a job looked for riders, found none, and a slot
+  became free just before that job ended, the wake-up was lost and the order waited for the sweeper.
+  Now `queueWakeUp` in `src/dispatch/queue.ts` adds the job without an id, so it is never dropped. Two
+  jobs for one order are safe: `dispatchOrder` locks the order and checks again that it needs a rider.
 
 ## Honest limitations
 

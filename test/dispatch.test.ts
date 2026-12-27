@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { Worker } from 'bullmq';
 import { pool } from '../src/db.js';
 import { dispatchOrder } from '../src/dispatch/assign.js';
 import { expireOffer } from '../src/dispatch/offers.js';
 import { sweep } from '../src/dispatch/sweeper.js';
 import { checkIntegrity } from '../src/eval/integrity.js';
 import { takeBackOrder } from '../src/dispatch/takeback.js';
+import { queue } from '../src/dispatch/queue.js';
+import { queueOrdersNear } from '../src/dispatch/waiting.js';
+import { findOrder } from '../src/orders/model.js';
 import { startDispatch } from '../src/dispatch/worker.js';
 import { pointAtDistance } from '../src/geo.js';
-import { redis } from '../src/redis.js';
+import { queueConnection, redis } from '../src/redis.js';
 import { type Actors, call, makeActors, readyOrder, setStatus, start, stop, type TestActor } from './helpers.js';
 
 // The worker is off for most tests, so each one controls exactly what runs and when.
@@ -203,6 +207,26 @@ test('a freed slot goes to a waiting order at once, even an old one', async () =
   await waitFor(async () => (await offersOf(rider)).some((o: { order_id: string }) => o.order_id === old.id));
   assert.ok(Date.now() - freedAt < 1500);
   await stopWorker();
+});
+
+test('a wake-up is not dropped when a job for the order is already running', async () => {
+  const a = await makeActors({ riders: 0 }, newArea());
+  const order = await readyOrder(a);
+  await sleepUntilQueued();
+  // Take the job like a worker does, so it counts as running while the wake-up arrives.
+  const worker = new Worker(queue.name, null, { connection: queueConnection });
+  try {
+    let running = await worker.getNextJob('test');
+    while (running && running.data.orderId !== order.id) running = await worker.getNextJob('test');
+    assert.equal(running?.id, `dispatch-${order.id}`);
+    await queueOrdersNear(await findOrder(pool, order.id));
+    await sleepUntilQueued();
+    const waiting = await queue.getJobs(['waiting']);
+    assert.equal(waiting.filter((job) => job.data.orderId === order.id).length, 1);
+  } finally {
+    await worker.close(); // an open worker would keep the test process alive
+    await queue.obliterate({ force: true });
+  }
 });
 
 const silentFor = (rider: TestActor, seconds: number) => redis.zadd('riders:last_seen', Date.now() - seconds * 1000, rider.id);

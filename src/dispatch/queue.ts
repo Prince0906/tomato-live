@@ -21,6 +21,15 @@ export function queueDispatch(orderId: string): void {
   queue.add('dispatch', { orderId }, { jobId: `dispatch-${orderId}` }).catch(logFailure);
 }
 
+/**
+ * A slot just became free, so try this waiting order again. No job id here: if a job for the
+ * order is already running, BullMQ would drop one with the same id, and that job may have
+ * looked before the slot was free. A second job is harmless, because dispatch locks the order.
+ */
+export function queueWakeUp(orderId: string): void {
+  queue.add('dispatch', { orderId }).catch(logFailure);
+}
+
 export function queueExpiry(offerId: string): void {
   const delay = config.offerSeconds * 1000 + 100;
   queue.add('expire', { offerId }, { jobId: `expire-${offerId}`, delay }).catch(logFailure);
