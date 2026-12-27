@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import { pool, transaction } from '../db.js';
 import { conflict, notFound } from '../http/errors.js';
 import { findOrder } from '../orders/model.js';
+import { announceOrderChange } from '../tracking/events.js';
 import { queueDispatch } from './queue.js';
 
 type OfferRow = { id: string; order_id: string; rider_id: string; status: string; overdue: boolean };
@@ -24,7 +25,7 @@ async function lockOffer(tx: PoolClient, offerId: string): Promise<OfferRow | nu
 }
 
 export async function acceptOffer(offerId: string, riderId: string) {
-  return transaction(async (tx) => {
+  const order = await transaction(async (tx) => {
     const offer = await lockOffer(tx, offerId);
     if (!offer || offer.rider_id !== riderId) throw notFound('Offer not found');
     if (offer.status === 'CANCELLED') throw conflict('OFFER_CLOSED', 'The order was cancelled');
@@ -43,6 +44,8 @@ export async function acceptOffer(offerId: string, riderId: string) {
     }
     return findOrder(tx, offer.order_id);
   });
+  announceOrderChange(order.id); // trackers learn who the rider is
+  return order;
 }
 
 /** Closes an overdue offer, frees the slot, and sends the order to the next rider. */

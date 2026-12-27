@@ -113,3 +113,40 @@ in `migrations/001_init.sql`.
   every 30 seconds once the order is over 5 minutes old.
 - *What if Redis loses all its data?* Orders, offers and loads are in PostgreSQL. Positions return
   with the next pings, and the sweeper queues the waiting orders again. A test does exactly this.
+
+## 4. Live tracking and ETA
+
+**What and why.** A customer opens one long HTTP response and receives an event each time the
+status changes or the rider moves. Each event includes a new ETA.
+
+**One request traced: a rider's ping reaches the customer.**
+
+1. `POST /api/riders/:id/location` calls `saveLocation` in `src/riders/locations.ts`. One Redis
+   round trip saves the position, saves the time, and publishes to the channel `rider:<id>`.
+2. `src/tracking/events.ts` holds one Redis connection that listens for this process. It passes
+   the message to each open stream following that rider.
+3. `onRiderMoved` in `src/tracking/stream.ts` computes the ETA with `etaSeconds` from `eta.ts` and
+   writes the event. It uses the order it already holds, so a ping costs no database read.
+
+Status changes work the same way on the channel `order:<id>`, but then the order is read again.
+
+**Design choice: SSE.** The alternative was WebSocket. We rejected it because the customer only
+listens and never sends. SSE is plain HTTP, and browsers reconnect by themselves.
+
+**Design choice: one channel per rider.** The alternative was to publish to each of the rider's
+orders. Then every ping would first have to look up those orders.
+
+**ETA.** Straight-line distance x 1.3, at 20 km/h, plus 2 minutes per stop left. These numbers are
+assumptions. Before a rider is assigned the ETA is `null`, because any number would be a guess.
+
+**What would break without it.** We subscribe before reading the order. The other way round, a
+change between the read and the subscribe would never reach the customer.
+
+**Likely questions**
+
+- *Why can the token be in the URL?* A browser's EventSource cannot send headers. The risk is that
+  URLs end up in logs, so ours hide the token. A short-lived tracking token would be better.
+- *What if the customer's connection drops?* They reconnect and get a snapshot of the current
+  state first. We do not replay old positions, because only the newest one matters.
+- *Does it work with several servers?* Yes. Redis pub/sub delivers each ping to all of them, so it
+  does not matter which one the rider or the customer is connected to.

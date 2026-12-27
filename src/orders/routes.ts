@@ -4,6 +4,8 @@ import { requireActor } from '../auth/tokens.js';
 import { docSchema, secured } from '../http/docs.js';
 import { badRequest } from '../http/errors.js';
 import { createOrder, createOrderSchema, parseCreateOrder } from './create.js';
+import { getPosition } from '../riders/locations.js';
+import { etaSeconds } from '../tracking/eta.js';
 import { findOrderFor, toJson } from './model.js';
 import { changeStatus } from './status.js';
 
@@ -48,7 +50,9 @@ export function registerOrderRoutes(app: FastifyInstance): void {
     async (request) => {
       const actor = requireActor(request);
       const { id } = orderParams.parse(request.params);
-      return toJson(await findOrderFor(actor, id));
+      const order = await findOrderFor(actor, id);
+      const position = order.rider_id ? await getPosition(order.rider_id) : null;
+      return { ...toJson(order), eta_seconds: etaSeconds(order, position) };
     },
   );
 

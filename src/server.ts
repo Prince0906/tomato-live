@@ -4,6 +4,7 @@ import { config } from './config.js';
 import { migrate, pool } from './db.js';
 import { startDispatch } from './dispatch/worker.js';
 import { redis } from './redis.js';
+import { closeSubscriber } from './tracking/events.js';
 
 /** The database may start after us, so retry instead of crashing. */
 async function migrateWithRetry(): Promise<void> {
@@ -30,7 +31,7 @@ async function shutdown(): Promise<void> {
   // Open SSE streams would keep the server alive, so do not wait forever.
   setTimeout(() => process.exit(0), 5000).unref();
   await Promise.allSettled([app.close(), stopDispatch()]);
-  await Promise.allSettled([pool.end(), redis.quit()]);
+  await Promise.allSettled([pool.end(), redis.quit(), closeSubscriber()]);
   process.exit(0);
 }
 process.on('SIGTERM', shutdown);

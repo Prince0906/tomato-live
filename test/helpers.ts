@@ -6,6 +6,7 @@ import { migrate, pool } from '../src/db.js';
 import { queue } from '../src/dispatch/queue.js';
 import { sign } from '../src/payments/signature.js';
 import { redis } from '../src/redis.js';
+import { closeSubscriber } from '../src/tracking/events.js';
 
 config.evalHooksEnabled = true;
 export const HOME = { lat: 12.9716, lng: 77.5946 };
@@ -26,6 +27,7 @@ export async function stop(): Promise<void> {
   await queue.close();
   await pool.end();
   await redis.quit();
+  await closeSubscriber();
 }
 
 export async function call(method: 'GET' | 'POST', url: string, token?: string, payload?: unknown, headers = {}) {

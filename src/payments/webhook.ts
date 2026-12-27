@@ -6,6 +6,7 @@ import { transaction } from '../db.js';
 import { docSchema } from '../http/docs.js';
 import { ApiError, badRequest, conflict } from '../http/errors.js';
 import { findOrder } from '../orders/model.js';
+import { announceOrderChange } from '../tracking/events.js';
 import { verifySignature } from './signature.js';
 
 const eventSchema = z.object({
@@ -85,6 +86,7 @@ export async function registerPaymentRoutes(app: FastifyInstance): Promise<void>
         const event = eventSchema.parse(json);
         const result = await applyPayment(event, createHash('sha256').update(raw).digest('hex'));
         if (result.duplicate) return { received: true, duplicate: true };
+        announceOrderChange(result.order!.id);
         return { received: true, duplicate: false, order_id: result.order!.id, status: result.order!.status };
       },
     );

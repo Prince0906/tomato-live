@@ -1,6 +1,7 @@
 // Proves the mandatory requirements against a running server: npm run check:live
 import { randomUUID } from 'node:crypto';
 import { type Actor, type Actors, BASE, call, nowSeconds, pay, placeOrder, setStatus, sleep } from './client.js';
+import { openStream } from './sse.js';
 
 const NEAR = { lat: 12.9716 + Math.random() / 10, lng: 77.5946 + Math.random() / 10 };
 let failures = 0;
@@ -83,7 +84,9 @@ async function checkLocationsAndDispatch(): Promise<void> {
   const farPoint = { lat: NEAR.lat + 0.027, lng: NEAR.lng }; // about 3 km away
   await Promise.all([ping(near, { lat: NEAR.lat + 0.002, lng: NEAR.lng }), ping(far, farPoint)]);
   const nearby = await call('GET', `/api/riders/nearby?lat=${NEAR.lat}&lng=${NEAR.lng}`, a.restaurants[0]!.token);
-  check('nearest-rider query is in distance order', nearby.body.riders.slice(0, 2).map((r: Actor) => r.id), [near.id, far.id]);
+  // Other test runs may have riders here too, so compare only ours.
+  const ours = nearby.body.riders.map((r: Actor) => r.id).filter((id: string) => id === near.id || id === far.id);
+  check('nearest-rider query is in distance order', ours, [near.id, far.id]);
 
   const order = await readyOrder(a);
   const started = Date.now();
@@ -110,9 +113,39 @@ async function checkLocationsAndDispatch(): Promise<void> {
   check('one ping brings them back', (await call('GET', `/api/riders/${near.id}`, near.token)).body.online, true);
 }
 
+async function checkTracking(): Promise<void> {
+  console.log('\nM5 live tracking and ETA');
+  const a = await makeActors({ riders: 1 });
+  const [rider, customer] = [a.riders[0]!, a.customers[0]!];
+  await ping(rider, NEAR);
+  const order = await readyOrder(a);
+  const path = `${BASE}/api/orders/${order.id}/track`;
+  check('tracking without a token', (await openStream(path)).status, 401);
+  const stream = await openStream(`${path}?token=${customer.token}`);
+  await accept(rider, (await waitForOffer(rider, order.id, 5))!);
+  check('customer sees the rider assigned', (await stream.waitFor((e) => e.rider))?.rider.id, rider.id);
+  await setStatus(order.id, rider, 'PICKED_UP');
+  await stream.waitFor((e) => e.status === 'PICKED_UP');
+
+  // Drive from the restaurant to the customer in 5 steps.
+  const { pickup, dropoff } = (await call('GET', `/api/orders/${order.id}`, customer.token)).body;
+  for (let step = 1; step <= 5; step += 1) {
+    const at = { lat: pickup.lat + ((dropoff.lat - pickup.lat) * step) / 5, lng: pickup.lng + ((dropoff.lng - pickup.lng) * step) / 5 };
+    await ping(rider, at);
+    await stream.waitFor((e) => e.type === 'location' && e.rider.lat.toFixed(4) === at.lat.toFixed(4));
+  }
+  await setStatus(order.id, rider, 'DELIVERED');
+  await Promise.race([stream.done, sleep(5000)]);
+  for (const e of stream.events) console.log(`      ${e.type.padEnd(8)} ${e.status.padEnd(9)} rider=${e.rider ? `${e.rider.lat.toFixed(4)},${e.rider.lng.toFixed(4)}` : '-'} eta=${e.eta_seconds}`);
+  const etas = stream.events.filter((e) => e.type === 'location').map((e) => e.eta_seconds);
+  check('ETA shrinks at every step', etas.length === 5 && etas.every((eta, i) => i === 0 || eta < etas[i - 1]), true);
+  check('stream ends after delivery', [stream.events.at(-1).status, stream.isEnded()], ['DELIVERED', true]);
+}
+
 console.log(`Checking ${BASE} at ${new Date().toISOString()}`);
 await checkAuthAndOrders();
 await checkPayments();
+await checkTracking();
 await checkLocationsAndDispatch();
 console.log(failures === 0 ? '\nALL PASSED' : `\n${failures} FAILED`);
 process.exit(failures === 0 ? 0 : 1);

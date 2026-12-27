@@ -16,3 +16,6 @@ CLAUDE.md holds the decisions made before coding. This file holds the ones made 
 | "Next rider not yet tried" is a sort by how many times this order already asked each rider | Rounds happen by themselves, with no round counter to keep correct |
 | Waiting orders retry every 2 seconds, then every 30 seconds once they are 5 minutes old | Old orders with no riders nearby must not crowd out new ones |
 | `GET /api/riders/:id` and `GET /api/riders/nearby` were added | They make load, offline detection and nearest-rider search visible |
+| Pings publish to `rider:<id>`, and trackers follow the rider, instead of publishing to each active order | A ping never needs to look up orders |
+| ETA is `null` until a rider is assigned | There is no rider position to base it on, and a guess would look like a fact |
+| `GET /api/orders/:id` also returns `eta_seconds` | Clients without SSE can poll it |

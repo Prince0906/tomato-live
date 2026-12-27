@@ -7,11 +7,18 @@ import { registerHealth } from './http/health.js';
 import { registerOrderRoutes } from './orders/routes.js';
 import { registerPaymentRoutes } from './payments/webhook.js';
 import { registerRiderRoutes } from './riders/routes.js';
+import { registerTrackingRoutes } from './tracking/routes.js';
 
 /** Builds the HTTP API without listening, so tests can use it too. */
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
-    logger: { level: process.env.LOG_LEVEL ?? 'warn' },
+    logger: {
+      level: process.env.LOG_LEVEL ?? 'warn',
+      serializers: {
+        // The tracking URL can contain a login token, which must not end up in logs.
+        req: (request) => ({ method: request.method, url: request.url.replace(/token=[^&]+/, 'token=REDACTED') }),
+      },
+    },
     trustProxy: true,
   });
 
@@ -33,6 +40,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   registerOrderRoutes(app);
   await registerPaymentRoutes(app);
   registerRiderRoutes(app);
+  registerTrackingRoutes(app);
   registerEvalRoutes(app);
   return app;
 }
