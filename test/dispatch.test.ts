@@ -4,6 +4,7 @@ import { pool } from '../src/db.js';
 import { dispatchOrder } from '../src/dispatch/assign.js';
 import { expireOffer } from '../src/dispatch/offers.js';
 import { sweep } from '../src/dispatch/sweeper.js';
+import { checkIntegrity } from '../src/eval/integrity.js';
 import { startDispatch } from '../src/dispatch/worker.js';
 import { pointAtDistance } from '../src/geo.js';
 import { redis } from '../src/redis.js';
@@ -184,6 +185,21 @@ test('the sweeper recovers orders and offers whose jobs were lost', async () => 
   assert.equal((await accept(near, offer.offer_id)).body.error.code, 'OFFER_EXPIRED');
   await waitFor(async () => (await offersOf(near)).some((o: { order_id: string }) => o.order_id === order.id));
   await stopWorker();
+});
+
+test('after all of the above, the database breaks no rule', async () => {
+  const { total_orders, delivered_orders, ...violations } = await checkIntegrity();
+  assert.ok(total_orders > 40 && delivered_orders > 0);
+  assert.deepEqual(Object.values(violations), [0, 0, 0, 0, 0]);
+});
+
+test('the integrity check does notice a broken rule', async () => {
+  const a = await makeActors({ rider_capacity: 1 }, newArea());
+  await pool.query('UPDATE riders SET load = 1 WHERE id = $1', [a.riders[0]!.id]);
+  assert.equal((await checkIntegrity()).riders_with_wrong_load, 1);
+  const orders = [await readyOrder(a), await readyOrder(a)].map((o) => o.id);
+  await pool.query('UPDATE orders SET rider_id = $1, assigned_at = now() WHERE id = ANY($2)', [a.riders[0]!.id, orders]);
+  assert.equal((await checkIntegrity()).assignments_over_capacity_ever, 2);
 });
 
 const sleepUntilQueued = () => new Promise((resolve) => setTimeout(resolve, 100));

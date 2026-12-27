@@ -8,6 +8,7 @@ import { pointSchema, randomPointNear } from '../geo.js';
 import { docSchema } from '../http/docs.js';
 import { notFound } from '../http/errors.js';
 import { saveLocation } from '../riders/locations.js';
+import { checkIntegrity } from './integrity.js';
 
 const count = z.number().int().min(0).max(1000).default(0);
 const actorsSchema = z.object({
@@ -52,6 +53,15 @@ async function createActors(input: z.infer<typeof actorsSchema>) {
 }
 
 export function registerEvalRoutes(app: FastifyInstance): void {
+  app.get(
+    '/api/eval/integrity',
+    { schema: { tags: ['eval'], summary: 'Count double assignments and overloaded riders in the database (needs EVAL_HOOKS_ENABLED=true)' } },
+    async () => {
+      if (!config.evalHooksEnabled) throw notFound('Eval hooks are disabled');
+      return checkIntegrity();
+    },
+  );
+
   app.post(
     '/api/eval/actors',
     { schema: { tags: ['eval'], summary: 'Create test actors (needs EVAL_HOOKS_ENABLED=true)', body: docSchema(actorsSchema) } },
