@@ -21,6 +21,7 @@ test('an answer with a wrong status or an invented time is rejected', () => {
   assert.ok(!isGrounded('It is on the way!', facts));
   assert.ok(!isGrounded('Your food is ready and will arrive in 5 minutes.', facts));
   assert.ok(!isGrounded('Your food is ready and will arrive at 8:30.', facts));
+  assert.ok(!isGrounded('Your food is ready and will arrive soon.', facts));
   assert.ok(!isGrounded('', facts));
 });
 
@@ -62,6 +63,16 @@ test('support never reveals another customer\'s order, and needs a question', as
   const stranger = a.customers[1]!.token;
   assert.equal((await ask(stranger, { question: 'where is it?', order_id: order.id })).status, 403);
   assert.equal((await ask(a.customers[0]!.token, {})).status, 400);
+});
+
+test('support is limited to 20 questions a minute for each user', async () => {
+  const a = await makeActors({ customers: 2 });
+  await placeOrder(a);
+  const replies = await Promise.all(Array.from({ length: 25 }, () => ask(a.customers[0]!.token, { question: 'where?' })));
+  // The count restarts each minute, so a run that crosses a minute can allow a few more.
+  assert.ok(replies.some((r) => r.status === 429));
+  assert.equal(replies.find((r) => r.status === 429)!.body.error.code, 'RATE_LIMITED');
+  assert.notEqual((await ask(a.customers[1]!.token, { question: 'where?' })).status, 429);
 });
 
 test('ops sees delay reasons, and only admins can', async () => {

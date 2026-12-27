@@ -178,11 +178,24 @@ async function checkAdmin(orderId: string): Promise<void> {
   check('ops list classifies the order', mine?.delay_reason, 'NO_RIDER_AVAILABLE');
 }
 
+async function checkRateLimit(): Promise<void> {
+  console.log('\nBonus: rate limiting');
+  const a = await makeActors({ customers: 2 });
+  // No order exists, so each question is a cheap 404 until the limit is reached.
+  const ask = (who: Actor) => call('POST', '/api/support/ask', who.token, { question: 'where?' });
+  await sleep(new Date().getSeconds() > 50 ? 11_000 : 0); // stay inside one minute
+  const replies = await Promise.all(Array.from({ length: 25 }, () => ask(a.customers[0]!)));
+  const count = (status: number) => replies.filter((r) => r.status === status).length;
+  check('25 questions at once: allowed, limited', [count(404), count(429)], [20, 5]);
+  check('another user is not affected', (await ask(a.customers[1]!)).status, 404);
+}
+
 console.log(`Checking ${BASE} at ${new Date().toISOString()}`);
 await checkAuthAndOrders();
 await checkPayments();
 await checkTracking();
 await checkSupport();
+await checkRateLimit();
 await checkLocationsAndDispatch();
 console.log(failures === 0 ? '\nALL PASSED' : `\n${failures} FAILED`);
 process.exit(failures === 0 ? 0 : 1);

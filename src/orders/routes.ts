@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireActor } from '../auth/tokens.js';
 import { docSchema, secured } from '../http/docs.js';
 import { badRequest } from '../http/errors.js';
+import { limitRate } from '../http/rate-limit.js';
 import { createOrder, createOrderSchema, parseCreateOrder } from './create.js';
 import { getPosition } from '../riders/locations.js';
 import { etaSeconds } from '../tracking/eta.js';
@@ -35,6 +36,7 @@ export function registerOrderRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const actor = requireActor(request, 'customer');
+      await limitRate('orders', actor.id, reply);
       const key = request.headers['idempotency-key'];
       if (typeof key !== 'string' || key.trim() === '' || key.length > 200) {
         throw badRequest('Idempotency-Key: header is required, up to 200 characters');

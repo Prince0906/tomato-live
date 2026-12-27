@@ -180,3 +180,24 @@ and get a false answer in our name. Without the template, support would stop whe
 - *What does the model cost you when it is slow?* At most 8 seconds. Then the template answers.
 - *Can the check be wrong?* Yes, in the safe direction. "It has not been delivered yet" is true but
   gets rejected, because we only look for the word. The customer then sees the plain template.
+
+## 6. Bonus: rate limiting
+
+**What and why.** One user can ask support 20 questions a minute and place 600 orders a minute.
+Login is limited to 20 tries a minute per IP address. This protects our LLM bill and slows down
+password guessing.
+
+**One request traced.** `limitRate` in `src/http/rate-limit.ts` adds 1 to a Redis key made of the
+limit's name, the user id and the current minute. Over the limit, it replies 429 with `Retry-After`.
+
+**Design choice.** One counter per minute. The alternative was a sliding window that remembers every
+request. We rejected it because it stores much more. The cost: around the change of a minute, a user
+can briefly send up to twice the limit.
+
+**What would break without it.** One script could run up the LLM bill.
+
+**Likely questions**
+
+- *Why count by user and not by IP?* A whole office can share one IP address.
+- *Why are pings not limited?* They are the normal load, and each one is a single cheap Redis trip.
+- *Why Redis and not memory?* With several servers, each would keep its own count.

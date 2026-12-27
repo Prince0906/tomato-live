@@ -5,6 +5,7 @@ import { pool, transaction } from '../db.js';
 import { pointSchema } from '../geo.js';
 import { docSchema } from '../http/docs.js';
 import { badRequest, conflict, unauthorized } from '../http/errors.js';
+import { limitRate } from '../http/rate-limit.js';
 import { hashPassword, passwordMatches } from './passwords.js';
 import { createToken, type Role } from './tokens.js';
 
@@ -65,7 +66,8 @@ export function registerAuthRoutes(app: FastifyInstance): void {
   app.post(
     '/api/auth/login',
     { schema: { tags: ['auth'], summary: 'Get a token', body: docSchema(loginSchema) } },
-    async (request) => {
+    async (request, reply) => {
+      await limitRate('login', request.ip, reply);
       const input = loginSchema.parse(request.body);
       const found = await pool.query<{ id: string; role: Role; password_hash: string | null }>(
         'SELECT id, role, password_hash FROM users WHERE email = $1',

@@ -5,14 +5,6 @@ import { travelSeconds } from '../tracking/eta.js';
 export type DelayReason =
   | 'AWAITING_PAYMENT' | 'KITCHEN_DELAY' | 'NO_RIDER_AVAILABLE' | 'RIDER_DELAY' | 'ON_TIME';
 
-export const EXPLANATIONS: Record<DelayReason, string> = {
-  AWAITING_PAYMENT: 'We have not received the payment yet, so the restaurant has not started.',
-  KITCHEN_DELAY: 'The restaurant is taking longer than usual to prepare the food.',
-  NO_RIDER_AVAILABLE: 'The food is waiting because no rider nearby is free yet.',
-  RIDER_DELAY: 'The rider is taking longer than expected.',
-  ON_TIME: 'There is no delay on this order.',
-};
-
 // Assumptions. An ops team would tune these from past orders.
 const KITCHEN_SECONDS = 15 * 60;
 const FIND_RIDER_SECONDS = 60;

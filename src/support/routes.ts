@@ -4,6 +4,7 @@ import { type Actor, requireActor } from '../auth/tokens.js';
 import { pool } from '../db.js';
 import { docSchema, secured } from '../http/docs.js';
 import { badRequest, notFound } from '../http/errors.js';
+import { limitRate } from '../http/rate-limit.js';
 import { answerQuestion } from './answer.js';
 import { listDelays, loadFacts } from './facts.js';
 
@@ -37,8 +38,9 @@ export function registerSupportRoutes(app: FastifyInstance): void {
         summary: 'Ask "where is my order?" or "why is it late?"',
       },
     },
-    async (request) => {
+    async (request, reply) => {
       const actor = requireActor(request);
+      await limitRate('support', actor.id, reply);
       const input = parseAsk(request.body);
       const orderId = input.order_id ?? UUID.exec(input.question)?.[0] ?? (await latestOrderId(actor));
       const facts = await loadFacts(actor, orderId);
