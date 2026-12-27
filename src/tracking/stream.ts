@@ -21,6 +21,7 @@ function trackingEvent(type: EventType, order: OrderRow, position: Point | null)
 export async function streamOrder(orderId: string, response: ServerResponse): Promise<void> {
   let order: OrderRow;
   let position: Point | null = null;
+  let followed: string | null = null; // the rider whose pings we listen to
   let stopRider: (() => void) | undefined;
   let stopOrder: (() => void) | undefined;
   let closed = false;
@@ -44,9 +45,16 @@ export async function streamOrder(orderId: string, response: ServerResponse): Pr
 
   async function refresh(type: EventType): Promise<void> {
     order = await findOrder(pool, orderId);
-    if (order.rider_id && !stopRider && !isFinal(order.status)) {
-      stopRider = await listen(riderChannel(order.rider_id), onRiderMoved);
-      position = await getPosition(order.rider_id);
+    if (order.rider_id !== followed && !isFinal(order.status)) {
+      // First rider, or the order was taken back: forget the old rider before following a new one.
+      stopRider?.();
+      stopRider = undefined;
+      position = null;
+      followed = order.rider_id;
+      if (followed) {
+        stopRider = await listen(riderChannel(followed), onRiderMoved);
+        position = await getPosition(followed);
+      }
     }
     send(type);
     if (isFinal(order.status)) close();

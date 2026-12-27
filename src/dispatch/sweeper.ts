@@ -1,6 +1,7 @@
 import { pool } from '../db.js';
 import { removeOfflineRiders } from '../riders/locations.js';
 import { expireOffer } from './offers.js';
+import { takeBackFromOfflineRiders } from './takeback.js';
 import { queueWaitingOrders } from './waiting.js';
 
 const EVERY_MS = 2000;
@@ -15,6 +16,7 @@ async function expireOverdueOffers(): Promise<void> {
 
 export async function sweep(): Promise<void> {
   await expireOverdueOffers();
+  await takeBackFromOfflineRiders();
   await queueWaitingOrders();
   await removeOfflineRiders();
 }

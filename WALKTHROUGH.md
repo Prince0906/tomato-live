@@ -86,6 +86,16 @@ in 30 seconds, the next rider gets it.
 6. The rider calls accept. `acceptOffer` in `offers.ts` locks the order, checks the offer is
    theirs, PENDING and not past its deadline, and sets the order's rider.
 
+**Another path traced: the rider accepts, then disappears.**
+
+1. Every 2 seconds the sweeper runs `takeBackFromOfflineRiders` in `src/dispatch/takeback.ts`. It
+   reads the READY orders that have a rider, and asks Redis when those riders last sent a ping.
+2. If a rider has been offline for over 5 minutes, `takeBackOrder` opens a transaction. It locks the
+   order and checks again: still READY, still this rider, still offline.
+3. It takes 1 off the rider's load (this locks the rider row), closes the accepted offer and clears
+   `rider_id`. All of it commits together.
+4. The order is queued again, and customers who are tracking it are told.
+
 **Design choice: locks.** We lock rows in PostgreSQL. The alternative was a lock in Redis. We
 rejected it because a Redis lock can time out while its owner is still working, and then two
 workers both think they own the order. A row lock lasts exactly as long as the transaction.
@@ -109,6 +119,11 @@ in `migrations/001_init.sql`.
 
 - *Can two transactions deadlock?* We always lock the order first and the rider second, so nobody
   can hold a rider while waiting for an order that someone else holds.
+- *What if the old rider picks up at the same moment the order is taken back?* Both lock the order row
+  first, so one goes first. If pick-up wins, the status is PICKED_UP and the take-back does nothing. If
+  the take-back wins, the rider is no longer on the order and gets 403. A test forces both cases.
+- *Why check the rider again after the lock?* They may have sent a ping while we waited for it.
+- *Why not take the order back after pick-up?* The rider has the food.
 - *What if no rider is free?* The order stays READY. When a nearby rider finishes an order,
   `queueOrdersNear` tries the longest-waiting ones at once. The sweeper also tries every 2 seconds,
   and every 30 seconds once the order is over 5 minutes old.
@@ -130,6 +145,9 @@ status changes or the rider moves. Each event includes a new ETA.
    writes the event. It uses the order it already holds, so a ping costs no database read.
 
 Status changes work the same way on the channel `order:<id>`, but then the order is read again.
+
+If the order is taken back, `refresh` stops listening to the old rider, sends `rider: null`, and
+follows the new rider once they accept. The customer keeps the same connection.
 
 **Design choice: SSE.** The alternative was WebSocket. We rejected it because the customer only
 listens and never sends. SSE is plain HTTP, and browsers reconnect by themselves.
@@ -163,7 +181,7 @@ answer. The language model only writes the sentence. Every fact comes from our d
    the customer's latest one.
 2. `loadFacts` in `facts.ts` checks that the caller may see it, then reads the status, ETA and rider.
    `delayReason` in `delay.ts` picks the reason with fixed rules.
-3. `askModel` in `model.ts` sends the question. The model must first call `get_order` or
+3. `askModel` in `model.ts` sends the question to OpenAI. The model must first call `get_order` or
    `get_delay_reason`. We answer those calls with the facts from step 2.
 4. `isGrounded` in `answer.ts` checks the reply. If it names another status, or a time that is not
    our ETA, we drop it and send `templateAnswer`, built from the same facts.
@@ -229,8 +247,9 @@ slowly stop getting offers.
 
 ## Honest limitations
 
-- A rider who accepts and then goes silent keeps the order. We show it as `RIDER_DELAY`, but do not
-  reassign it. Next step: if they have not picked up and are offline for some minutes, take it back.
+- A rider who goes silent after pick-up keeps the order, because they have the food. We show it as
+  `RIDER_DELAY`, and a person has to step in. Before pick-up, we take the order back.
+- A rider who stays online but never goes to the restaurant also keeps the order.
 - Item prices come from the client, because the contract has no menu.
 - The ETA uses assumed speed and ignores traffic and the rider's other order.
 - `SKIP LOCKED` can pass over a nearer rider who is locked at that moment. It favours speed.
@@ -241,7 +260,7 @@ slowly stop getting offers.
 ## The three questions in the brief
 
 **How do you prevent double assignment?**
-Accept, expiry and cancel all lock the order row first, so for one order they happen one at a time.
+Accept, expiry, cancel, pick-up and take-back all lock the order row first, so for one order they happen one at a time.
 Dispatch locks the order, checks again that it needs a rider, then locks one rider with a free slot
 and reserves it. If the code were still wrong, the database would refuse: one pending offer per order,
 one accepted offer per order, and load can never pass capacity.

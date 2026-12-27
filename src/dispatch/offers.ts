@@ -30,6 +30,7 @@ export async function acceptOffer(offerId: string, riderId: string) {
     const offer = await lockOffer(tx, offerId);
     if (!offer || offer.rider_id !== riderId) throw notFound('Offer not found');
     if (offer.order_status === 'CANCELLED') throw conflict('OFFER_CLOSED', 'The order was cancelled');
+    if (offer.status === 'CANCELLED') throw conflict('OFFER_CLOSED', 'You were offline too long, so the order was taken back');
     // Check the clock as well as the status: the expiry job may not have run yet.
     if (offer.status === 'EXPIRED' || (offer.status === 'PENDING' && offer.overdue)) {
       throw conflict('OFFER_EXPIRED', 'The 30 seconds to accept this offer are over');

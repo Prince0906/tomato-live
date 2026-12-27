@@ -5,6 +5,7 @@ import { dispatchOrder } from '../src/dispatch/assign.js';
 import { expireOffer } from '../src/dispatch/offers.js';
 import { sweep } from '../src/dispatch/sweeper.js';
 import { checkIntegrity } from '../src/eval/integrity.js';
+import { takeBackOrder } from '../src/dispatch/takeback.js';
 import { startDispatch } from '../src/dispatch/worker.js';
 import { pointAtDistance } from '../src/geo.js';
 import { redis } from '../src/redis.js';
@@ -204,6 +205,82 @@ test('a freed slot goes to a waiting order at once, even an old one', async () =
   await stopWorker();
 });
 
+const silentFor = (rider: TestActor, seconds: number) => redis.zadd('riders:last_seen', Date.now() - seconds * 1000, rider.id);
+const orderRow = async (id: string) => (await pool.query('SELECT status, rider_id FROM orders WHERE id = $1', [id])).rows[0];
+
+test('an order goes to the next rider when its rider is offline for over 5 minutes', async () => {
+  const { a, near, far } = await nearAndFar();
+  const order = await readyOrder(a);
+  const offerId = (await dispatchOrder(order.id))!;
+  await accept(near, offerId);
+  await silentFor(near, 355); // offline for 4 minutes 55 seconds: too early
+  await sweep();
+  assert.equal((await orderRow(order.id)).rider_id, near.id);
+
+  await silentFor(near, 365);
+  await sweep();
+  assert.deepEqual(await orderRow(order.id), { status: 'READY', rider_id: null });
+  assert.equal(await loadOf(near), 0);
+  const again = await accept(near, offerId);
+  assert.deepEqual([again.status, again.body.error.code], [409, 'OFFER_CLOSED']);
+  assert.equal((await setStatus(order.id, near.token, 'PICKED_UP')).status, 403);
+
+  assert.equal((await accept(far, (await dispatchOrder(order.id))!)).status, 200);
+  assert.equal((await setStatus(order.id, far.token, 'PICKED_UP')).status, 200);
+  // Once the food is with the rider, the order stays with them.
+  await silentFor(far, 9999);
+  await sweep();
+  assert.equal(await takeBackOrder(order.id, far.id), false);
+  assert.deepEqual(await orderRow(order.id), { status: 'PICKED_UP', rider_id: far.id });
+});
+
+test('a rider with no saved last-seen time is not treated as gone', async () => {
+  const { a, near } = await nearAndFar();
+  const order = await readyOrder(a);
+  await accept(near, (await dispatchOrder(order.id))!);
+  await redis.zrem('riders:last_seen', near.id); // as if Redis lost its data
+  await sweep();
+  assert.equal((await orderRow(order.id)).rider_id, near.id);
+  assert.ok(await redis.zscore('riders:last_seen', near.id)); // the count starts now
+});
+
+test('pick-up racing with taking the order back has exactly one winner', async () => {
+  const { a, near } = await nearAndFar();
+  for (let round = 0; round < 10; round += 1) {
+    await silentFor(near, 0);
+    const order = await readyOrder(a);
+    await accept(near, (await dispatchOrder(order.id))!);
+    await silentFor(near, 365);
+
+    // Hold the order lock until both are waiting for it, so they really do collide.
+    const blocker = await pool.connect();
+    await blocker.query('BEGIN');
+    await blocker.query('SELECT 1 FROM orders WHERE id = $1 FOR UPDATE', [order.id]);
+    const pickUp = () => setStatus(order.id, near.token, 'PICKED_UP');
+    const takeBack = () => takeBackOrder(order.id, near.id);
+    const pickUpFirst = round % 2 === 0;
+    let picked: ReturnType<typeof pickUp>;
+    let taken: ReturnType<typeof takeBack>;
+    if (pickUpFirst) picked = pickUp();
+    else taken = takeBack();
+    await waitForLockWaiters(1);
+    if (pickUpFirst) taken = takeBack();
+    else picked = pickUp();
+    await waitForLockWaiters(2);
+    await blocker.query('COMMIT');
+    blocker.release();
+
+    assert.equal((await picked!).status, pickUpFirst ? 200 : 403);
+    assert.equal(await taken!, !pickUpFirst);
+    assert.deepEqual(await orderRow(order.id),
+      pickUpFirst ? { status: 'PICKED_UP', rider_id: near.id } : { status: 'READY', rider_id: null });
+    assert.equal(await loadOf(near), pickUpFirst ? 1 : 0);
+    if (pickUpFirst) await setStatus(order.id, near.token, 'DELIVERED');
+    else await setStatus(order.id, a.restaurants[0]!.token, 'CANCELLED');
+    assert.equal(await loadOf(near), 0);
+  }
+});
+
 test('after all of the above, the database breaks no rule', async () => {
   const { total_orders, delivered_orders, ...violations } = await checkIntegrity();
   assert.ok(total_orders > 40 && delivered_orders > 0);
@@ -220,6 +297,11 @@ test('the integrity check does notice a broken rule', async () => {
 });
 
 const sleepUntilQueued = () => new Promise((resolve) => setTimeout(resolve, 100));
+const waitForLockWaiters = (count: number) => waitFor(async () => {
+  const waiting = await pool.query(
+    `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`);
+  return waiting.rowCount === count;
+});
 async function waitFor(condition: () => Promise<boolean>): Promise<void> {
   const deadline = Date.now() + 8000;
   while (!(await condition())) {

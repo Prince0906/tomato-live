@@ -97,7 +97,8 @@ events.onmessage = (event) => console.log(JSON.parse(event.data));
 
 ## Settings
 
-`.env.example` lists every setting. In production, set `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`,
+`.env.example` lists every setting. AI support uses OpenAI, so `LLM_API_KEY` is an OpenAI key and
+`LLM_MODEL` an OpenAI model (default `gpt-4.1-mini`). Without a key, support answers from a template. In production, set `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`,
 `PAYMENT_WEBHOOK_SECRET`, `LLM_API_KEY`, `ADMIN_EMAIL` and `ADMIN_PASSWORD`. `GET /health` shows
 which ones are set, never their values.
 
@@ -124,6 +125,9 @@ Every error looks like `{"error": {"code", "message", "details"}}`.
 - Cancelling an order that was paid for sets `refund_due`.
 - A repeated payment event gets 200 with `"duplicate": true` and changes nothing.
 - An offer reserves the rider's slot at once. Expiry, delivery or cancellation gives it back.
+- If the assigned rider has been offline for over 5 minutes and has not picked up, the order is taken
+  back and offered again. A rider goes offline after 60 silent seconds, so that is 6 minutes after
+  their last ping. After PICKED_UP the order always stays with its rider.
 - The ETA is straight-line distance x 1.3 at 20 km/h, plus 2 minutes per stop. These are assumptions.
 - **Test riders:** riders and restaurants from one `/api/eval/actors` call share a batch. Dispatch tries
   the restaurant's own batch first, then everyone else, nearest first in each group. This stops
@@ -134,8 +138,9 @@ Every error looks like `{"error": {"code", "message", "details"}}`.
 ## Known limitations
 
 - There is no menu, so item prices come from the client. A real system would look prices up.
-- A rider who accepts and then disappears keeps the order. An admin can cancel it, and it shows as
-  `RIDER_DELAY`, but nothing reassigns it.
+- A rider who disappears after PICKED_UP keeps the order, because they have the food. It shows as
+  `RIDER_DELAY`, and a person has to step in.
+- A rider who stays online but never goes to the restaurant also keeps the order (`RIDER_DELAY`).
 - The support answer check looks for status words and times. It is not a full fact checker.
 - The ETA ignores traffic and the rider's other order.
 - If the nearest rider's row is locked for a few milliseconds, dispatch offers to the next one.

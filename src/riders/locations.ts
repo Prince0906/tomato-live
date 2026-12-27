@@ -52,6 +52,22 @@ export async function findOnlineRiders(center: Point, radiusKm: number) {
     .map(([id, km]) => ({ id, distance_km: Number(km) }));
 }
 
+/**
+ * Which of these riders have been offline for over 5 minutes. A rider goes offline after
+ * 60 silent seconds, so that is 6 minutes after the last ping.
+ */
+export async function findLongOfflineRiders(riderIds: string[]): Promise<string[]> {
+  if (riderIds.length === 0) return [];
+  const now = Date.now();
+  const cutoff = now - (config.offlineSeconds + config.takeBackSeconds) * 1000;
+  const lastSeen = await redis.zmscore(LAST_SEEN, ...riderIds);
+  // No time saved means Redis lost its data, not that the rider left. Start counting from now.
+  const unknown = riderIds.filter((_, index) => lastSeen[index] == null);
+  // NX: never overwrite a ping that arrives at this moment.
+  if (unknown.length > 0) await redis.zadd(LAST_SEEN, 'NX', ...unknown.flatMap((id) => [now, id]));
+  return riderIds.filter((_, index) => lastSeen[index] != null && Number(lastSeen[index]) < cutoff);
+}
+
 /** Housekeeping only. Searches check last-seen themselves, so running late is harmless. */
 export async function removeOfflineRiders(): Promise<void> {
   const cutoff = Date.now() - config.offlineSeconds * 1000;

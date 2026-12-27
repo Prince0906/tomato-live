@@ -28,3 +28,8 @@ CLAUDE.md holds the decisions made before coding. This file holds the ones made 
 | Payment amounts are compared after rounding to paise | A client may send 299.96999999999997 for 299.97 |
 | A delivered order keeps the reason for its first slow step. A cancelled order has `delay_reason: null` | Support must not call a late order "on time" just because it has arrived |
 | When a rider goes offline, trackers get an event with `rider: null` and `eta_seconds: null` | An old position shown as live would mislead the customer |
+| An order is taken back when its rider has been offline for over 5 minutes, which is 6 minutes after the last ping | "Offline" already means 60 silent seconds, so the 5 minutes start there. A short loss of signal must not cost a rider the order |
+| An order is never taken back after PICKED_UP | The rider has the food, so a second rider would have nothing to collect |
+| The old rider's offer becomes CANCELLED. Accepting it again returns 409 `OFFER_CLOSED`, and picking up returns 403 | The order is no longer theirs, even if they come back a second later |
+| If Redis has no last-seen time for a rider, the count starts now | After a Redis restart every rider would look gone, and all their orders would be taken back at once |
+| The `LLM_PROVIDER` setting was removed. AI support uses OpenAI | Nothing read the setting, so it promised a choice that did not exist |

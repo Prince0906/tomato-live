@@ -19,5 +19,6 @@ export const config = {
   llmModel: env.LLM_MODEL || 'gpt-4.1-mini',
   offerSeconds: 30,
   offlineSeconds: 60,
+  takeBackSeconds: 300, // how long a rider may be offline before an order is taken back
   searchRadiusKm: 5,
 };

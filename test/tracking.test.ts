@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { openStream } from '../scripts/sse.js';
 import { dispatchOrder } from '../src/dispatch/assign.js';
+import { sweep } from '../src/dispatch/sweeper.js';
 import { createToken } from '../src/auth/tokens.js';
 import { pool } from '../src/db.js';
 import { pointAtDistance } from '../src/geo.js';
@@ -70,6 +71,40 @@ test('repeated accepts send one event, and a silent rider disappears from the ma
   await removeOfflineRiders();
   const gone = await stream.waitFor((e) => e.type === 'location');
   assert.deepEqual([gone.rider, gone.eta_seconds], [null, null]);
+  stream.close();
+});
+
+test('the tracker follows the new rider after an order is taken back', async () => {
+  const home = { lat: 40, lng: 10 };
+  const a = await makeActors({ riders: 2, rider_capacity: 1 }, home);
+  const [first, second] = [a.riders[0]!, a.riders[1]!];
+  const ping = (rider: typeof first, km: number) =>
+    call('POST', `/api/riders/${rider.id}/location`, rider.token, pointAtDistance(home, km, 0));
+  const take = async (rider: typeof first) => {
+    const offerId = await dispatchOrder(order.id);
+    assert.equal((await call('POST', `/api/riders/${rider.id}/offers/${offerId}/accept`, rider.token)).status, 200);
+  };
+  await ping(first, 0.5);
+  await ping(second, 3);
+  const order = (await placeOrder(a)).body;
+  await sendWebhook(paymentFor(order));
+  await setStatus(order.id, a.restaurants[0]!.token, 'READY');
+  const stream = await openStream(`${base}/api/orders/${order.id}/track?token=${a.customers[0]!.token}`);
+  await take(first);
+  assert.ok(await stream.waitFor((e) => e.rider?.id === first.id));
+
+  await redis.zadd('riders:last_seen', Date.now() - 365_000, first.id);
+  await sweep();
+  const lost = await stream.waitFor((e) => e.type === 'status' && e.status === 'READY' && e.rider === null);
+  assert.equal(lost.eta_seconds, null);
+  await take(second);
+  assert.ok(await stream.waitFor((e) => e.type === 'status' && e.rider?.id === second.id));
+
+  const before = stream.events.length;
+  await ping(first, 0.1); // the old rider comes back: this customer must not see them
+  await ping(second, 2);
+  await stream.waitFor((e) => e.type === 'location' && e.rider?.id === second.id);
+  assert.deepEqual(stream.events.slice(before).map((e) => e.rider.id), [second.id]);
   stream.close();
 });
 
