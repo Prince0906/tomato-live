@@ -18,8 +18,9 @@ These accounts exist on the live server. They hold no real data, and their passw
 | Customer | `demo-customer@example.com` | `demo-customer-8e3fa53d` | `f5eeb0f2-e0ef-4f30-8a7c-e8b9f5f14c12` |
 | Restaurant | `demo-restaurant@example.com` | `demo-restaurant-4f3cdd49` | `a9959020-4b94-4752-9108-fd0e5087eb27` |
 | Rider | `demo-rider@example.com` | `demo-rider-68899ba1` | `ec3e0c18-9cf3-4b4d-86ab-fae500300046` |
+| Admin | `demo-admin@tomato-live.example` | `TomatoAdminDemo27` | |
 
-The admin login is available on request.
+The admin can also open `GET /api/ops/delays`, the list of unfinished orders with their delay reasons.
 
 ```bash
 curl -X POST https://tomato-live-production-fc46d26d.up.railway.app/api/auth/login \
